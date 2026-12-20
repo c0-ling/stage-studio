@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stage Studio · 舞台走位</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101218;color:#ececf4;font:14px system-ui,"Microsoft JhengHei",sans-serif}header,footer,aside{background:#171a23}header{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid #303444;flex-wrap:wrap}h1{font-size:20px;margin:0 auto 0 0}h1 span,small{color:#a5adbf}h1 span{font-size:12px;font-weight:400;margin-left:10px}button,input{font:inherit;color:inherit;background:#222635;border:1px solid #394055;border-radius:7px;padding:8px}button{cursor:pointer}button:hover,button[aria-pressed=true]{border-color:#ac9aff;background:#333054}button:focus-visible,input:focus-visible{outline:2px solid #b3a0ff}button:disabled{opacity:.4;cursor:default}.primary{background:#bcaaff;color:#19152a;border-color:transparent;font-weight:700}.primary:hover{background:#d5c9ff}main{display:grid;grid-template-columns:190px minmax(0,1fr) 220px;min-height:450px;height:calc(100dvh - 205px)}aside{padding:16px;overflow:auto;border:1px solid #303444}h2{font-size:13px;margin:0 0 12px;color:#b9bbcd}#list{display:grid;gap:6px;margin-bottom:12px}#list button{text-align:left;overflow-wrap:anywhere}i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}.view{min-width:0;position:relative;background:radial-gradient(ellipse at center,#252b3c,#12141c 78%)}canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}.viewbar,.hint{position:absolute;left:14px;z-index:1}.viewbar{top:12px}.hint{bottom:12px;pointer-events:none}label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:9px 0;color:#bec4d6}label input{width:95px;min-width:0}label input[type=color]{padding:3px;height:34px}hr{border:0;border-top:1px solid #343848;margin:18px 0}footer{padding:12px 20px;border-top:1px solid #303444}.controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}output{font-variant-numeric:tabular-nums;color:#c9b9ff}#status{min-height:1.3em;color:#b7bed1;margin-top:5px}@media(max-width:800px){main{height:auto;grid-template-columns:1fr 1fr}.view{grid-column:1/-1;grid-row:1;height:55vh;min-height:300px}aside{max-height:300px}}@media(max-width:460px){main{grid-template-columns:1fr}h1{width:100%}}
+</style>
+<style>[hidden]{display:none!important}</style>
+<style>
+.track-grid{display:grid;grid-template-columns:64px minmax(0,1fr);gap:4px 8px;align-items:center;margin:10px 0}
+.track-ruler{position:relative;height:20px;color:#b8bfd0;font-size:11px}
+.track-ruler span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.track-ruler span:first-child{transform:none}
+.track-ruler span:last-child{transform:translateX(-100%)}
+.track-lane{position:relative;height:36px;background:#252938;border-radius:6px;touch-action:none;overflow:hidden;cursor:crosshair}
+.track-lane button{position:absolute;top:5px;padding:2px 5px;white-space:nowrap;color:#121421;background:#a4e1ed;border-color:transparent;cursor:ew-resize;touch-action:none}
+#formation-track button{background:#bdabff}
+.track-lane button[aria-pressed=true]{outline:2px solid #fff;outline-offset:-2px}
+#light-track button.light-range{overflow:hidden;text-overflow:ellipsis;min-width:12px;background:#a4e1ed}
+#light-track button.light-trim{z-index:3;padding:2px 3px;background:#ffdf93;cursor:ew-resize}
+#light-track.has-overlays{height:60px}
+#light-track button.effect-overlay{top:32px;background:#f3b680}
+.track-playhead{position:absolute;top:0;bottom:0;width:2px;background:#ffdf93;pointer-events:none;z-index:2}
+#multitrack-panel{overflow-x:auto}
+#formation-track{height:66px}
+#formation-track>button{top:38px}
+.move-clip{position:absolute;top:4px;height:28px;background:#655195;color:#fff;border:1px solid #bda9ff;border-radius:5px;display:flex;min-width:12px;touch-action:none;overflow:hidden}
+.move-clip button{position:static;top:auto;flex:0 0 11px;padding:0;border:0;border-radius:0;background:#aa91e1!important;color:#261641;touch-action:none}
+.move-clip button.clip-body{flex:1 1 auto;min-width:0;padding:0 3px;background:transparent!important;color:#fff;cursor:grab;overflow:hidden;text-overflow:ellipsis}
+aside details{margin:0 0 10px;border-bottom:1px solid #343848;padding:0 0 8px}
+aside summary{cursor:pointer;color:#d7dbeb;font-weight:700;padding:7px 0}
+aside details[open]>summary{margin-bottom:6px}
+.move-clip button:last-child{background:#ffdf93!important}
+dialog{background:#171a23;color:#ececf4;border:1px solid #525971;border-radius:12px;padding:16px;width:min(340px,92vw)}
+dialog::backdrop{background:#090c14a0}
+body{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+header{padding:6px 12px}
+main{height:auto;min-height:0;min-width:0;grid-template-rows:minmax(0,1fr);overflow:hidden}
+.view{min-height:0;height:auto;overflow:hidden}
+.viewbar{right:10px;display:flex;flex-wrap:wrap;gap:4px}
+.viewbar button{padding:4px 6px}
+canvas{position:absolute;inset:0}
+aside{min-height:0;min-width:0;overscroll-behavior:contain}
+footer{padding:5px 12px 7px;min-width:0;max-height:48dvh;overflow:auto;overscroll-behavior:contain}
+footer .controls{gap:4px 8px}
+footer .controls button{padding:4px 7px}
+footer label{margin:2px 0}
+.track-grid{margin:3px 0}
+#status:empty{display:none}
+@media(max-width:800px){
+  main{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,2fr) minmax(0,1fr)}
+  aside{max-height:none;padding:8px}
+  .view{grid-column:1/-1;grid-row:1}
+}
+@media(max-height:560px){
+  footer{max-height:44dvh}
+  .track-lane{height:28px}
+  #formation-track{height:54px}
+  #formation-track>button{top:32px}
+  .move-clip{height:24px}
+}
+</style>
+<header><h1>Stage Studio <span>舞台走位</span></h1><button id="import">匯入 JSON</button><button id="export">匯出 JSON</button><input type="file" id="file" accept=".json,application/json" hidden></header>
+<main>
+  <aside><details open><summary>舞者</summary><div id="list"></div><button class="primary" id="add">＋ 新增舞者</button>
+    </details>
+    <details open><summary>走位路徑</summary>
+    <button id="route-mode" aria-pressed="false">編輯路徑</button>
+    <button id="draw-path" aria-pressed="false">手繪此段路徑</button>
+    <button id="bend-path" aria-pressed="false">控制點曲線</button>
+    <button id="mirror-three">三人左右等距</button>
+    <button id="hold-dancer">舞者停留到此刻</button>
+    <button id="arrive-dancer">舞者在此刻抵達</button>
+    <label>路徑形狀 <select id="route-shape"><option value="line">直線</option><option value="curve">曲線</option></select></label>
+    <p><small>選舞者並開啟編輯，把時間移到兩個隊形之間，點舞台或拖曳舞者來設定路徑點。點菱形可跳到該點時間。</small></p>
+    <button id="remove-route" disabled>刪除此路徑點</button>
+    <div id="route-list" aria-label="舞者路徑點"></div>
+    </details>
+  </aside>
+  <section class="view" aria-label="舞台預覽"><div class="viewbar"><button id="perspective" aria-pressed="true">立體</button> <button id="top" aria-pressed="false">俯視</button> <button id="audience" aria-pressed="false">觀眾視角</button> <button id="reset-camera">重置視角</button> <button id="toggle-names">隱藏姓名</button></div><canvas id="stage" aria-label="階梯舞台。舞者也可在屬性面板用鍵盤編輯。"></canvas><small class="hint" id="view-hint">拖曳舞者移動 · 拖曳空白旋轉 · 滾輪縮放</small></section>
+  <aside>
+    <details open><summary>燈光組合</summary>
+    <label>只疊加效果 <input id="effect-only" type="checkbox"></label>
+    <label>變化方式 <select id="light-pattern">
+      <option value="steady">固定顏色</option><option value="alternate">雙色交替</option>
+      <option value="pulse">跟拍閃爍</option><option value="alternatePulse">雙色交替閃爍</option>
+      <option value="flow">流動</option><option value="flowPulse">流動閃爍</option>
+      <option value="flowAlternate">雙色流動</option><option value="custom">自訂疊加</option>
+    </select></label>
+    <label id="single-palette">配色 <select id="single-bank-preset">
+      <option value="warm">暖橙</option><option value="cool">冷藍</option><option value="purple">紫粉</option>
+      <option value="red">紅</option><option value="blue">藍</option><option value="white">暖白</option>
+    </select></label>
+    <label id="double-palette" hidden>兩組配色 <select id="bank-preset">
+      <option value="interleave">紅藍交錯</option><option value="split">紅藍各半</option>
+      <option value="swap">紅藍切換</option><option value="tricolor">紅黃藍交錯</option>
+      <option value="warm">暖橙與紅</option><option value="cool">深藍與冷紫</option><option value="pink">粉紅與紫</option>
+    </select></label>
+    <button id="apply-bank-preset">套用配色</button>
+    <div class="controls"><button id="preview-light-combo" class="primary">試播組合</button><button id="stop-light-combo" disabled>停止試播</button></div>
+    <div class="controls" id="bank-selector" hidden>
+      <button id="bank-a" aria-pressed="true">A 組</button>
+      <button id="bank-b" aria-pressed="false">B 組</button>
+    </div>
+    <label>歌曲 BPM <input id="song-bpm" type="number" min="1" max="400" step="1" value="120"></label>
+    <div class="controls"><button id="set-first-beat">此刻設為第一拍</button><output id="first-beat-time"></output></div>
+    <label>切換速度 <select id="bank-clock"><option value="beat">跟歌曲拍點</option><option value="seconds">固定秒數</option></select></label>
+    <label id="bank-beats-row">每幾拍切換 <select id="bank-beats"><option value="1">1 拍</option><option value="2">2 拍</option><option value="4">4 拍</option><option value="8">8 拍</option></select></label>
+    <label id="bank-interval-row">間隔（秒） <input id="bank-interval" type="number" min=".3" max="60" step=".1" value="1"></label>
+    <details id="advanced-light-effects"><summary>進階疊加效果</summary>
+      <label>雙色交替 <input type="checkbox" id="bank-cycle"></label>
+      <label>跟拍閃爍 <input type="checkbox" id="bank-flash"></label>
+      <label>爆閃 <input type="checkbox" id="stack-fast"></label>
+      <label>慢閃 <input type="checkbox" id="stack-slow"></label>
+      <label>流動 <input type="checkbox" id="stack-flow"></label>
+    </details>
+    <div id="wash-bank" aria-label="目前組別染色燈"></div>
+    </details>
+    <details id="front-light-controls" open><summary>六顆面光</summary>
+    <div id="front-bank" class="controls"></div>
+    </details>
+    <details open><summary>燈光片段</summary>
+    <div class="controls">
+      <button id="light-all-off">全暗</button><button id="save-light-scene">儲存到目前秒數</button>
+      <button id="save-light-beat">儲存到最近拍點</button>
+    </div>
+    <label>片段開始 <input id="light-range-start" type="text" inputmode="decimal" placeholder="1:00"></label>
+    <label>片段結束 <input id="light-range-end" type="text" inputmode="decimal" placeholder="1:30"></label>
+    <button id="save-light-range">儲存燈光片段</button>
+    <div id="lighting-list" aria-label="已儲存燈光場景"></div>
+    </details>
+    <details><summary>燈架與基本設定</summary>
+    <label>Truss 5 × 3 m <input id="truss-on" type="checkbox"></label>
+    <label>桁架前後位置 m <input id="truss-z" type="number" step="0.1"></label>
+    <label>開啟背板染色 <input id="light-on" type="checkbox"></label>
+    <label>背板染色燈數 <select id="wash-count"><option value="4">4 顆</option><option value="5">5 顆</option><option value="6" selected>6 顆</option></select></label>
+    <label>燈光色彩 <input id="light-color" type="color"></label>
+    <label>左右位置 m <input id="light-x" type="number" step="0.1"></label>
+    <label>前後位置 m <input id="light-z" type="number" step="0.1"></label>
+    <label>照射半徑 m <input id="light-radius" type="number" min=".1" max="20" step="0.1"></label>
+    <label>亮度 % <input id="light-intensity" type="range" min="0" max="100"></label>
+    </details>
+    <details><summary>舞台設定</summary>
+    <label class="venue-field">場地預設 <select id="preset">
+      <option value="ntu">臺大舊體育館後</option>
+      <option value="generic">通用階梯舞台</option>
+    </select></label>
+    <small id="venue-note"></small>
+    <label>寬度 m <input id="width" type="number" min="3" max="40" step="0.5"></label>
+    <label>深度 m <input id="depth" type="number" min="3" max="40" step="0.5"></label>
+    <label>階梯級數 <input id="steps" type="number" min="0" max="10" step="1"></label>
+    <label>標準級高 m <input id="rise" type="number" min="0.05" max="1" step="0.05"></label>
+    <div id="venue-options">
+      <label>每級深度 m <input id="run" type="number" min="0.1" max="5" step="0.05"></label>
+      <label>下平台深度 m <input id="lower" type="number" min="0.5" max="20" step="0.1"></label>
+      <label>側梯寬度 m <input id="sideWidth" type="number" min="0.3" max="3" step="0.1"></label>
+      <label>側梯級數 <input id="sideSteps" type="number" min="1" max="20" step="1"></label>
+      <small>攝影區暫離舞台前緣 2.5 m，預熱區在畫面右側滅火區外。</small>
+      <label>顯示側區 <input id="zones" type="checkbox"></label>
+    </div>
+    </details>
+    <details open><summary>舞者屬性</summary><div id="inspector"></div></details>
+  </aside>
+</main>
+<footer>
+  <div class="controls">
+    <button id="play" class="primary">▶ 播放</button><output id="time"></output>
+    <button id="key">儲存隊形</button><button id="copy-frame">複製隊形</button><button id="paste-frame" disabled>貼上隊形</button><button id="removeKey">刪除隊形</button>
+    <button id="undo-edit" title="Ctrl+Z" disabled>復原</button><button id="redo-edit" title="Ctrl+Y 或 Ctrl+Shift+Z" disabled>重做</button>
+    <button id="load-audio">載入音樂</button><button id="clear-audio" hidden>移除音樂</button><small id="audio-label"></small>
+    <input id="audio-file" type="file" accept="audio/*" hidden><audio id="audio" preload="metadata" hidden></audio>
+    <label>時間軸縮放 <select id="track-zoom"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+  </div>
+  <div id="multitrack-panel"><div id="track-grid" class="track-grid">
+    <span></span><div id="track-ruler" class="track-ruler" aria-hidden="true"></div>
+    <span>燈光軌</span><div id="light-track" class="track-lane" aria-label="燈光時間點"></div>
+    <span>隊形軌</span><div id="formation-track" class="track-lane" aria-label="隊形時間點"></div>
+  </div></div>
+  <div id="clip-editor" class="controls" hidden>
+    <output id="clip-label"></output>
+    <label>片段起點（秒） <input id="clip-start" type="number" min="0" step=".01"></label>
+    <label>片段終點（秒） <input id="clip-end" type="number" min="0" step=".01"></label>
+    <button id="apply-clip">套用片段時間</button>
+  </div>
+  <div class="controls">
+    <label>跳到秒數 <input id="jump-time" type="number" min="0" max="86400" step=".01"></label>
+    <small id="segment-label"></small>
+  </div>
+  <div role="status" id="status"></div>
+</footer>
+<dialog id="dancer-editor" aria-labelledby="dancer-editor-title">
+  <form id="dancer-editor-form">
+    <h2 id="dancer-editor-title">編輯舞者</h2>
+    <label>姓名 <input id="dancer-editor-name" maxlength="40" required></label>
+    <label>顏色 <input id="dancer-editor-color" type="color"></label>
+    <div class="controls"><button type="submit" class="primary">儲存</button><button type="button" id="dancer-editor-cancel">取消</button></div>
+  </form>
+</dialog>
+<script src="studio.js" defer></script>
+</html>
