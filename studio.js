@@ -2452,6 +2452,7 @@ el("clear-show-edits").onclick = () => {
   for (const dancer of project.dancers) {
     dancer.route = [];
     dancer.actions = [];
+    dancer.boundsCues = [];
   }
   project.light.on = false;
   project.lighting = readLighting({bpm: project.lighting.bpm, firstBeat: project.lighting.firstBeat});
