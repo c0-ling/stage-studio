@@ -37,6 +37,13 @@ const propTypes = {
   none: "無", doubleLong: "雙長", doubleShort: "雙短", singleLong: "單長",
   singleShort: "單短", doublePoi: "雙球", doubleFan: "雙扇", dragon: "龍棍"
 };
+const propPreviewRadii = {
+  none: [0, 0], doubleLong: [.95, .8], doubleShort: [.65, .48],
+  singleLong: [.8, .7], singleShort: [.55, .42], doublePoi: [.85, .7],
+  doubleFan: [.85, .55], dragon: [1.12, .55]
+};
+const bodyPreviewRadius = .23;
+const collisionColor = "#ff485f";
 const filmingDepth = 4;
 const filmingGap = 2.5;
 const audienceDepth = 3.5;
@@ -60,6 +67,7 @@ const demo = {
   lighting: {bpm: null, firstBeat: 0, wash: [], effect: [], front: [], scenes: [], faceScenes: []},
   truss: {...defaultTruss, rearLayout: trussLayoutVersion, z: defaultTrussZ({...presets.ntu, preset: "ntu"})},
   showNames: true,
+  showPropBounds: true,
   dancers: palette.map((color, i) => ({id: "d" + i, name: "舞者 " + "ABCDEF"[i], color, route: []})),
   frames: [{time: 0, poses: Object.fromEntries(initialFormation.map(([x, z], i) =>
     ["d" + i, {x, z, angle: 0}]))}]
@@ -128,7 +136,7 @@ function validate(data) {
     Object.assign(stage, presets.ntu, {zones: data.stage.zones !== false});
   }
   const ids = new Set();
-  const dancers = data.dancers.map(({id, name, color, prop, route, routeShape, actions}) => {
+  const dancers = data.dancers.map(({id, name, color, prop, route, routeShape, actions, boundsCues}) => {
     valid(typeof id === "string" && /^[a-z0-9-]{1,48}$/i.test(id) && !ids.has(id));
     valid(typeof name === "string" && name.trim() && name.length <= 40 && /^#[0-9a-f]{6}$/i.test(color));
     ids.add(id);
@@ -146,8 +154,7 @@ function validate(data) {
       Number.isFinite(cue?.time) && cue.time >= 0 && cue.time <= maxTime - motionDuration &&
       Object.hasOwn(motions, cue.type)).map(({time, type}) => ({time, type})).sort((a, b) => a.time - b.time) : [];
     return {id, name, color, route: savedRoute, actions: savedActions, routeShape: routeShape === "curve" ? "curve" : "line",
-      prop: {type: Object.hasOwn(propTypes, prop?.type) ? prop.type : "none",
-        horizontal: radius(prop?.horizontal), vertical: radius(prop?.vertical)}};
+      prop: readPropBounds(prop), boundsCues: readBoundsCues(boundsCues)};
   });
   const times = new Set();
   const frames = data.frames.map(({time, poses, clip}) => {
@@ -173,7 +180,8 @@ function validate(data) {
   const trussZ = oldLayout ? defaultTrussZ(stage) : finiteOr(data.truss?.z, defaultTrussZ(stage));
   const truss = {on: data.truss?.on ?? stage.preset === "ntu", rearLayout: trussLayoutVersion,
     z: trussPosition(stage, trussZ)};
-  return {stage, dancers, frames, truss, lighting: readLighting(data.lighting), showNames: data.showNames !== false, light: {
+  return {stage, dancers, frames, truss, lighting: readLighting(data.lighting), showNames: data.showNames !== false,
+    showPropBounds: data.showPropBounds !== false, light: {
     on: light.on === true,
     count: Math.round(clamp(finiteOr(light.count, 6), 4, 6)),
     color: /^#[0-9a-f]{6}$/i.test(light.color) ? light.color : defaultLight.color,
@@ -359,6 +367,30 @@ function trussPosition(stage, z) {
 
 function radius(value) {
   return clamp(finiteOr(value, 0), 0, 10);
+}
+
+function defaultPropBounds(type) {
+  const [horizontal, vertical] = propPreviewRadii[type];
+  return {type, horizontal, vertical};
+}
+
+function readPropBounds(prop) {
+  const type = Object.hasOwn(propTypes, prop?.type) ? prop.type : "none";
+  if (!prop?.custom && !prop?.horizontal && !prop?.vertical) return defaultPropBounds(type);
+  return {type, horizontal: radius(prop.horizontal), vertical: radius(prop.vertical), custom: true};
+}
+
+function readBoundsCues(cues) {
+  const byTime = new Map();
+  for (const cue of Array.isArray(cues) ? cues : []) {
+    if (!Number.isFinite(cue?.time) || cue.time < 0 || cue.time > maxTime) continue;
+    byTime.set(cue.time, {time: cue.time, horizontal: cue.horizontal !== false, vertical: cue.vertical !== false});
+  }
+  return [...byTime.values()].sort((a, b) => a.time - b.time);
+}
+
+function boundsAt(dancer, at = time) {
+  return dancer.boundsCues?.findLast(cue => cue.time <= at) ?? {horizontal: true, vertical: true};
 }
 
 function bounded({x, z, angle}, stage = project.stage) {
@@ -688,7 +720,8 @@ function draw() {
     const feet = p(position.x, heightAt(position.z, position.x), position.z);
     return {dancer, position, feet};
   }).sort((a, b) => a.feet[2] - b.feet[2]);
-  for (const figure of figures) drawDancer(figure, c);
+  const alerts = collisionDancers(figures);
+  for (const figure of figures) drawDancer(figure, c, alerts.get(figure.dancer.id));
   const audience = p(0, 0, d + depth * .12);
   if (stage.preset !== "ntu") {
     ctx.fillStyle = "#aeb7cd";
@@ -1002,9 +1035,70 @@ function drawFrontLight({left, right, z, next, y, level}, p, lighting, poses) {
   ctx.restore();
 }
 
-function drawProp(dancer, position, c) {
-  const {horizontal = 0, vertical = 0} = dancer.prop ?? {};
-  if (!horizontal && !vertical) return;
+function collisionVolumes(dancer, {x, z, angle}, at) {
+  const ground = heightAt(z, x);
+  const {horizontal, vertical} = readPropBounds(dancer.prop);
+  const flags = boundsAt(dancer, at);
+  const center = [x, z];
+  const volumes = [{kind: "body", a: center, b: center, radius: bodyPreviewRadius, bottom: ground, top: ground + dancerHeight}];
+  if (flags.horizontal && horizontal) {
+    volumes.push({kind: "horizontal", a: center, b: center, radius: horizontal, bottom: ground + .88, top: ground + 1.12});
+  }
+  if (flags.vertical && vertical) {
+    const heading = angle * Math.PI / 180;
+    const dx = vertical * Math.cos(heading), dz = vertical * Math.sin(heading);
+    volumes.push({kind: "vertical", a: [x - dx, z + dz], b: [x + dx, z - dz], radius: .08,
+      bottom: ground + 1 - vertical, top: ground + 1 + vertical});
+  }
+  return volumes;
+}
+
+function pointToSegment(point, a, b) {
+  const dx = b[0] - a[0], dz = b[1] - a[1];
+  const length = dx * dx + dz * dz;
+  const fraction = length ? clamp(((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / length, 0, 1) : 0;
+  return Math.hypot(point[0] - a[0] - fraction * dx, point[1] - a[1] - fraction * dz);
+}
+
+function segmentsNear(first, second) {
+  const cross = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+  if (cross(first.a, first.b, second.a) * cross(first.a, first.b, second.b) < 0 &&
+      cross(second.a, second.b, first.a) * cross(second.a, second.b, first.b) < 0) return true;
+  return Math.min(pointToSegment(first.a, second.a, second.b), pointToSegment(first.b, second.a, second.b),
+    pointToSegment(second.a, first.a, first.b), pointToSegment(second.b, first.a, first.b)) <= first.radius + second.radius;
+}
+
+function collisionDancers(figures, at = time) {
+  const flagged = new Map();
+  if (!project.showPropBounds) return flagged;
+  const entries = figures.map(({dancer, position}) => ({dancer, volumes: collisionVolumes(dancer, position, at)}));
+  const flag = (id, kind) => {
+    if (kind === "body") return;
+    if (!flagged.has(id)) flagged.set(id, new Set());
+    flagged.get(id).add(kind);
+  };
+  for (let i = 0; i < entries.length; i++) {
+    const a = entries[i];
+    for (let j = i + 1; j < entries.length; j++) {
+      const b = entries[j];
+      for (const first of a.volumes) {
+        for (const second of b.volumes) {
+          if (first.kind === "body" && second.kind === "body") continue;
+          if (first.bottom <= second.top && second.bottom <= first.top && segmentsNear(first, second)) {
+            flag(a.dancer.id, first.kind);
+            flag(b.dancer.id, second.kind);
+          }
+        }
+      }
+    }
+  }
+  return flagged;
+}
+
+function drawProp(dancer, position, c, alerts) {
+  const {horizontal, vertical} = readPropBounds(dancer.prop);
+  if (!project.showPropBounds || (!horizontal && !vertical)) return;
+  const flags = boundsAt(dancer);
   const {x, z, angle} = position;
   const y = heightAt(z, x) + 1;
   const heading = angle * Math.PI / 180;
@@ -1017,9 +1111,25 @@ function drawProp(dancer, position, c) {
       : projectPoint(x + across, y, z + delta, c);
   });
   ctx.save();
-  ctx.setLineDash([4, 3]);
-  if (horizontal) polygon(circle(horizontal, false), "#f6b86e22", "#f6b86e");
-  if (vertical && !topView) polygon(circle(vertical, true), "#e794e222", "#e794e2");
+  if (flags.horizontal && horizontal) {
+    const alert = alerts?.has("horizontal");
+    ctx.setLineDash([6, 3]);
+    polygon(circle(horizontal, false), alert ? "#ff485f30" : "#f6b86e22", alert ? collisionColor : "#f6b86e");
+  }
+  if (flags.vertical && vertical) {
+    const alert = alerts?.has("vertical");
+    const color = alert ? collisionColor : "#6be7ff";
+    ctx.setLineDash([2, 4]);
+    if (topView) {
+      const dx = vertical * Math.cos(heading), dz = vertical * Math.sin(heading);
+      const a = projectPoint(x - dx, y, z + dz, c), b = projectPoint(x + dx, y, z - dz, c);
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    } else polygon(circle(vertical, true), alert ? "#ff485f30" : "#6be7ff20", color);
+  }
   ctx.restore();
 }
 
@@ -1100,7 +1210,7 @@ function drawChibi(x, y, scale, tilt, color, motion) {
   ctx.restore();
 }
 
-function drawDancer({dancer, position, feet}, c) {
+function drawDancer({dancer, position, feet}, c, alerts) {
   const [x, y] = feet;
   const size = topView ? Math.max(8, c.scale * .24) : c.scale * .302;
   const ground = heightAt(position.z, position.x);
@@ -1117,7 +1227,7 @@ function drawDancer({dancer, position, feet}, c) {
     width: cue?.type === "turn" ? .34 + .66 * Math.abs(Math.cos(2 * Math.PI * t)) : 1,
     height: cue?.type === "nod" ? 1 - .12 * pulse : 1
   };
-  drawProp(dancer, position, c);
+  drawProp(dancer, position, c, alerts);
   if (topView) {
     drawHeldProp(dancer.prop?.type, position, ground, c);
     ctx.beginPath();
@@ -1295,20 +1405,62 @@ function updatePanels(rebuildList = true) {
   const propRow = document.createElement("label");
   const propSelect = document.createElement("select");
   for (const [value, name] of Object.entries(propTypes)) propSelect.add(new Option(name, value));
-  propSelect.value = dancer.prop?.type ?? "none";
+  const prop = readPropBounds(dancer.prop);
+  propSelect.value = prop.type;
   propSelect.onchange = () => {
-    dancer.prop = {...dancer.prop, type: propSelect.value};
+    dancer.prop = defaultPropBounds(propSelect.value);
+    if (propSelect.value !== "none") project.showPropBounds = true;
     commit();
   };
   propRow.append("火舞道具", propSelect);
   inspector.append(propRow);
   for (const [key, label] of [["horizontal", "道具水平半徑 m"], ["vertical", "道具垂直半徑 m"]]) {
-    inspector.append(numericField(label, "prop-" + key, dancer.prop?.[key] ?? 0, 0, 10, .05, value => {
-      dancer.prop = {...dancer.prop, [key]: value};
+    inspector.append(numericField(label, "prop-" + key, prop[key], 0, 10, .05, value => {
+      dancer.prop = {...prop, [key]: value, custom: true};
       commit();
       el("prop-" + key)?.focus();
     }));
   }
+  if (prop.custom) {
+    inspector.append(button("恢復道具預設界線", () => {
+      dancer.prop = defaultPropBounds(prop.type);
+      commit();
+    }));
+  }
+  const activeBounds = boundsAt(dancer);
+  const boundarySettings = document.createElement("fieldset");
+  const boundaryLegend = document.createElement("legend");
+  boundaryLegend.textContent = "從 " + round(time) + " 秒起啟用界線";
+  boundarySettings.append(boundaryLegend);
+  for (const [axis, caption] of [["horizontal", "水平 · 橙色長虛線"], ["vertical", "垂直 · 青色短虛線"]]) {
+    const label = document.createElement("label");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = activeBounds[axis];
+    checkbox.onchange = () => {
+      stop();
+      const at = round(time);
+      const previous = boundsAt(dancer, at);
+      dancer.boundsCues = readBoundsCues([...(dancer.boundsCues ?? []),
+        {time: at, horizontal: previous.horizontal, vertical: previous.vertical, [axis]: checkbox.checked}]);
+      commit();
+    };
+    label.append(caption, checkbox);
+    boundarySettings.append(label);
+  }
+  for (const cue of dancer.boundsCues ?? []) {
+    const caption = round(cue.time) + " 秒 · " + (cue.horizontal && cue.vertical ? "水平＋垂直" :
+      cue.horizontal ? "水平" : cue.vertical ? "垂直" : "關閉");
+    boundarySettings.append(button(caption, () => seek(cue.time)));
+  }
+  const at = round(time);
+  if (dancer.boundsCues?.some(cue => cue.time === at)) {
+    boundarySettings.append(button("移除此秒的界線設定", () => {
+      dancer.boundsCues = dancer.boundsCues.filter(cue => cue.time !== at);
+      commit();
+    }));
+  }
+  inspector.append(boundarySettings);
   inspector.append(button("刪除舞者", () => {
     stop();
     project.dancers = project.dancers.filter(item => item.id !== dancer.id);
@@ -1739,7 +1891,8 @@ function animationEnd() {
   return Math.min(maxTime, Math.max(project.frames.at(-1).time,
     wash.at(-1)?.time ?? 0, front.at(-1)?.time ?? 0, ...scenes.map(cue => cue.end ?? cue.time), ...faceScenes.map(cue => cue.end),
     effectEnd ? effectEnd.time + effectEnd.duration : 0,
-    ...project.dancers.map(dancer => dancer.actions?.length ? dancer.actions.at(-1).time + motionDuration : 0)));
+    ...project.dancers.map(dancer => Math.max(dancer.actions?.length ? dancer.actions.at(-1).time + motionDuration : 0,
+      dancer.boundsCues?.at(-1)?.time ?? 0))));
 }
 
 function playbackEnd() {
@@ -2217,6 +2370,10 @@ el("reset-camera").onclick = () => {
 
 el("toggle-names").onclick = () => {
   project.showNames = !project.showNames;
+  commit();
+};
+el("toggle-prop-bounds").onclick = () => {
+  project.showPropBounds = !project.showPropBounds;
   commit();
 };
 
@@ -2789,6 +2946,8 @@ el("wash-count").onchange = event => {
 
 function showDimensions() {
   el("toggle-names").textContent = project.showNames ? "隱藏姓名" : "顯示姓名";
+  el("toggle-prop-bounds").setAttribute("aria-pressed", project.showPropBounds);
+  el("toggle-prop-bounds").textContent = project.showPropBounds ? "隱藏界線" : "顯示界線";
   const ntu = project.stage.preset === "ntu";
   for (const name of Object.keys(limits)) {
     el(name).value = project.stage[name];
