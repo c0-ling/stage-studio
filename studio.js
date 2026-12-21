@@ -21,22 +21,16 @@ const lightingOptions = {
 };
 const effectZones = {all: "全舞台", left: "左半舞台", right: "右半舞台", upper: "台上", lower: "台下", center: "中間"};
 const frontChannels = ["台上左", "台下左", "中間左", "中間右", "台上右", "台下右"];
-const bankPatterns = {
-  interleave: ["RBRBRB", "BRBRBR"], split: ["RRRBBB", "BBBRRR"],
-  swap: ["BBBBBB", "RRRRRR"], tricolor: ["BYRBYR", "RBYRBY"],
-  warm: ["OOYYOO", "RROORR"], cool: ["DDCCDD", "VVDDVV"], pink: ["PPVVPP", "VVPPVV"]
-};
-const bankColors = {R: "#ff2828", B: "#00a9ed", Y: "#ffd514", O: "#ff8d31",
-  D: "#3457ff", C: "#8fdfff", V: "#954dff", P: "#ff65ba"};
-const singlePalettes = {
-  warm: "OOYYOO", cool: "DDCCDD", purple: "VVPPVV",
-  red: "RRRRRR", blue: "BBBBBB", white: "WWWWWW"
-};
 const lightPatterns = {
   steady: [false, false, false], alternate: [true, false, false], pulse: [false, true, false],
   alternatePulse: [true, true, false], flow: [false, false, true],
   flowPulse: [false, true, true], flowAlternate: [true, false, true]
 };
+const basicLightColors = {
+  red: "#ff2828", amber: "#ffae38", green: "#36c96a",
+  blue: "#00a9ed", purple: "#954dff", white: "#fff5e6"
+};
+const basicLightBeats = 8;
 const defaultTruss = {on: true, z: -3};
 const trussLayoutVersion = 2;
 const propTypes = {
@@ -47,8 +41,8 @@ const filmingDepth = 4;
 const filmingGap = 2.5;
 const audienceDepth = 3.5;
 const dancerHeight = 1.65;
-const minElevation = -8 * Math.PI / 180;
-const maxElevation = 100 * Math.PI / 180;
+const minElevation = 7 * Math.PI / 180;
+const maxElevation = 94 * Math.PI / 180;
 const audio = el("audio");
 const maxTime = 24 * 60 * 60;
 const propMotions = {propHorizontal: "水平旋轉", propVertical: "立面旋轉", propSwing: "左右擺動", propFigureEight: "八字繞行"};
@@ -57,22 +51,18 @@ const motionDuration = .8;
 let audioUrl;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const round = value => Math.round(value * 100) / 100;
+const initialFormation = [
+  [-4, -.8], [-2.5, .7], [-1, 2.2], [1, 2.2], [2.5, .7], [4, -.8]
+];
 const demo = {
   stage: {preset: "ntu", ...presets.ntu},
   light: {...defaultLight},
-  lighting: {bpm: null, firstBeat: 0, wash: [], effect: [], front: [], scenes: []},
+  lighting: {bpm: null, firstBeat: 0, wash: [], effect: [], front: [], scenes: [], faceScenes: []},
   truss: {...defaultTruss, rearLayout: trussLayoutVersion, z: defaultTrussZ({...presets.ntu, preset: "ntu"})},
   showNames: true,
-  dancers: palette.map((color, i) => ({id: "d" + i, name: "舞者 " + "ABCDEF"[i], color,
-    route: i === 0 ? [{time: 3, x: -5, z: -.5, angle: 0}] : []})),
-  frames: [0, 6, 12].map((time, frame) => ({
-    time,
-    poses: Object.fromEntries(palette.map((_, i) => ["d" + i, [
-      {x: (i % 3 - 1) * 3, z: i < 3 ? -3.8 : 2, angle: 0},
-      {x: (i - 2.5) * 1.65, z: 2.8 - Math.abs(i - 2.5) * 1.5, angle: 0},
-      {x: (i % 3 - 1) * 3.4, z: i < 3 ? 2.5 : -2.5, angle: 0}
-    ][frame]]))
-  }))
+  dancers: palette.map((color, i) => ({id: "d" + i, name: "舞者 " + "ABCDEF"[i], color, route: []})),
+  frames: [{time: 0, poses: Object.fromEntries(initialFormation.map(([x, z], i) =>
+    ["d" + i, {x, z, angle: 0}]))}]
 };
 const storageKey = "stage-studio-project-v1";
 let project = structuredClone(demo);
@@ -89,9 +79,11 @@ let elevation = defaultElevation;
 let zoom = 1;
 let topView = false;
 let audienceView = false;
-let audiencePan = {x: 0, y: 0};
+let viewPan = {x: 0, y: 0};
 let lightDraft;
 let lightOverride = false;
+let frontDraft = frontChannels.map(() => false);
+let frontOverride = false;
 let lightPreviewStarted = 0;
 let lightPreviewRunning = false;
 let lightPreviewDuration = Infinity;
@@ -216,12 +208,21 @@ function readLighting(data) {
     scenes.set(sceneKey(scene), scene);
   }
   lighting.scenes = [...scenes.values()].sort((a, b) => a.time - b.time);
+  const faceScenes = new Map();
+  for (const cue of Array.isArray(data?.faceScenes) ? data.faceScenes : []) {
+    if (!Number.isFinite(cue?.time) || !Number.isFinite(cue.end) || cue.time < 0 ||
+        cue.end <= cue.time || cue.end > maxTime) continue;
+    faceScenes.set(cue.time, {time: cue.time, end: cue.end,
+      front: frontChannels.map((_, index) => cue.front?.[index] === true)});
+  }
+  lighting.faceScenes = [...faceScenes.values()].sort((a, b) => a.time - b.time);
   return lighting;
 }
 
 function readLightScene(data) {
   const group = colors => Array.from({length: 6}, (_, i) => /^#[0-9a-f]{6}$/i.test(colors?.[i]) ? colors[i] : "#000000");
-  return {a: group(data?.a), b: group(data?.b), bank: data?.bank === "b" ? "b" : "a", effectOnly: data?.effectOnly === true,
+  return {a: group(data?.a), b: group(data?.b), bank: data?.bank === "b" ? "b" : "a",
+    blackout: data?.blackout === true, effectOnly: data?.effectOnly === true,
     cycle: data?.cycle === true, flash: data?.flash === true,
     clock: data?.clock === "beat" || data?.clock === "seconds" ? data.clock : data?.cycle ? "seconds" : "beat",
     beats: [1, 2, 4, 8].includes(data?.beats) ? data.beats : 1,
@@ -256,13 +257,16 @@ function lightingStepSeconds(scene, minimum = .5) {
   return Math.max(scene.beats, Math.ceil(minimum / beat - 1e-8)) * beat;
 }
 
-function bankStep(scene, at, start, minimum = .5) {
-  const step = lightingStepSeconds(scene, minimum);
-  if (scene.clock === "seconds") return Math.floor(Math.max(0, at - start) / step + 1e-8);
+function lightingPhase(scene, at, start, minimum = .5) {
+  const duration = lightingStepSeconds(scene, minimum);
   const origin = project.lighting.firstBeat;
   const beat = beatSeconds();
-  const firstChange = origin + Math.max(0, Math.ceil((start + step - origin) / beat - 1e-8)) * beat;
-  return Math.max(0, 1 + Math.floor((at - firstChange) / step + 1e-8));
+  const firstChange = scene.clock === "seconds" ? start + duration :
+    origin + Math.max(0, Math.ceil((start + duration - origin) / beat - 1e-8)) * beat;
+  const offset = at - firstChange;
+  if (offset < -1e-8) return {step: 0, progress: clamp((at - start) / (firstChange - start), 0, 1)};
+  const previous = Math.floor(offset / duration + 1e-8);
+  return {step: previous + 1, progress: clamp((offset - previous * duration) / duration, 0, 1)};
 }
 
 function lightingAt(at) {
@@ -275,22 +279,30 @@ function lightingAt(at) {
   const start = preview ? (playing ? lightPreviewTime : project.lighting.firstBeat) : motion?.time ?? at;
   const clockTime = preview && !playing
     ? start + (lightPreviewRunning ? (performance.now() - lightPreviewStarted) / 1000 : 0) : at;
-  const step = motion ? bankStep(motion, clockTime, start, motion.effects.includes("slow") ? 1 : .5) : 0;
+  const {step, progress} = motion ? lightingPhase(motion, clockTime, start, motion.effects.includes("slow") ? 1 : .5)
+    : {step: 0, progress: 0};
   const washCue = wash.findLast(cue => cue.time <= at);
   const effectCue = effect.findLast(cue => cue.time <= at);
   const frontCue = front.findLast(cue => cue.time <= at);
   const fallback = washCue ? {...project.light, on: washCue.value !== "off",
     color: washColors[washCue.value] ?? project.light.color} : project.light;
-  const switchBank = motion?.cycle && (motion.flash || motion.effects.some(item => item !== "flow")
+  const flowing = motion?.effects.includes("flow");
+  const switchBank = motion?.cycle && (!flowing && (motion.flash || motion.effects.some(item => item !== "flow"))
     ? Math.floor(step / 2) % 2 === 1 : step % 2 === 1);
   const bank = switchBank ? (scene?.bank === "a" ? "b" : "a") : scene?.bank;
   const back = scene ? {...project.light, on: true, colors: scene[bank]} : {...fallback};
   if (motion) {
     const pulsing = motion.flash || motion.effects.includes("fast") || motion.effects.includes("slow");
-    back.on &&= !pulsing || step % 2 === 0;
-    if (motion.effects.includes("flow")) back.flow = (pulsing ? Math.floor(step / 2) : step) % project.light.count;
+    if (flowing && project.truss.on) {
+      back.flow = step % project.light.count;
+      if (pulsing) back.level = .22 + .78 * (1 - progress) ** 2;
+    } else {
+      back.on &&= !pulsing || step % 2 === 0;
+    }
   }
-  if (scene) return {back, scene};
+  const independentFront = frontOverride ? frontDraft : activeFaceScene(at)?.front;
+  if (scene?.blackout) return {back: {...back, on: false}, scene, frontChannels: frontChannels.map(() => false)};
+  if (scene || independentFront) return {back, scene, frontChannels: independentFront};
   const elapsed = at - (effectCue?.time ?? at);
   return {back, front: frontCue, effect: elapsed < (effectCue?.duration ?? 0) ? effectCue : undefined,
     phase: elapsed * (bpm ?? 120) / 60};
@@ -301,16 +313,21 @@ function activeLightScene(at, effectOnly) {
     cue.time <= at && (cue.end === undefined || at < cue.end));
 }
 
+function activeFaceScene(at) {
+  return project.lighting.faceScenes.findLast(cue => cue.time <= at && at < cue.end);
+}
+
 function inLightZone(zone, column, level) {
   return zone === "all" || zone === "dim" || zone === column || zone === level ||
     zone === level + (column === "left" ? "Left" : "Right");
 }
 
 function frontIntensity(state, column, level) {
-  if (state.scene) {
+  const channels = state.frontChannels ?? state.scene?.front;
+  if (channels) {
     const index = column === "left" ? {upper: 0, lower: 1, center: 2}[level] :
       {upper: 4, lower: 5, center: 3}[level];
-    return state.scene.front[index] ? .64 : 0;
+    return channels[index] ? .64 : 0;
   }
   const mode = state.front?.value;
   let amount = mode && inLightZone(mode, column, level) ? (mode === "dim" ? .18 : .64) : 0;
@@ -352,7 +369,7 @@ function bounded({x, z, angle}, stage = project.stage) {
 
 function save() {
   try { localStorage.setItem(storageKey, JSON.stringify(project)); }
-  catch { el("status").textContent = "瀏覽器無法自動儲存。可匯出 JSON 保留專案。"; }
+  catch { el("status").textContent = "瀏覽器無法自動儲存這個專案。"; }
 }
 
 function tierEnd(tier, stage = project.stage, side = false) {
@@ -566,12 +583,10 @@ function camera() {
       }
     }
   }
-  const toolbarSpace = Math.min(48, viewHeight * .25);
-  const usableHeight = Math.max(1, viewHeight - toolbarSpace);
   c.scale = Math.max(.001, Math.min(viewWidth * .46 / Math.max(maxX, 1),
-    usableHeight * .45 / Math.max(maxY, 1)) * zoom);
-  c.cx = viewWidth / 2 - center[0] * c.scale + (audienceView ? audiencePan.x : 0);
-  c.cy = toolbarSpace + usableHeight / 2 - center[1] * c.scale + (audienceView ? audiencePan.y : 0);
+    viewHeight * .45 / Math.max(maxY, 1)) * zoom);
+  c.cx = viewWidth / 2 - center[0] * c.scale + viewPan.x;
+  c.cy = viewHeight / 2 - center[1] * c.scale + viewPan.y;
   return c;
 }
 
@@ -888,7 +903,7 @@ function drawTruss(p, c, light) {
   ctx.save();
   const mounts = washMounts(light);
   if (light.on && light.intensity && !topView) {
-    ctx.globalAlpha = .09 * light.intensity / 100;
+    ctx.globalAlpha = .09 * light.intensity / 100 * (light.level ?? 1);
     for (const [index, mount] of mounts.entries()) {
       const color = lampColor(light, index);
       if (color === "#000000") continue;
@@ -921,8 +936,11 @@ function drawTruss(p, c, light) {
     ctx.beginPath();
     ctx.arc(x, y, radius * .57, 0, Math.PI * 2);
     const color = lampColor(light, index);
-    ctx.fillStyle = light.on && light.intensity && color !== "#000000" ? color : "#758198";
+    const lit = light.on && light.intensity && color !== "#000000";
+    ctx.fillStyle = lit ? color : "#758198";
+    ctx.globalAlpha = lit ? light.level ?? 1 : 1;
     ctx.fill();
+    ctx.globalAlpha = 1;
   }
   ctx.restore();
 }
@@ -944,7 +962,7 @@ function drawLight(points, height, p, light) {
   ctx.closePath();
   ctx.clip();
   const lampPositions = project.truss.on ? washMounts(light) : [0];
-  ctx.globalAlpha = (light.colors ? .27 : project.truss.on ? .12 : .48) * light.intensity / 100;
+  ctx.globalAlpha = (light.colors ? .27 : project.truss.on ? .12 : .48) * light.intensity / 100 * (light.level ?? 1);
   for (const [index, mount] of lampPositions.entries()) {
     const color = lampColor(light, index);
     if (color === "#000000") continue;
@@ -1071,14 +1089,6 @@ function drawChibi(x, y, scale, tilt, color, motion) {
   const oval = (x, y, width, height, rotation = 0) => {
     ctx.beginPath();
     ctx.ellipse(x, y, width, height, rotation, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-    const shading = ctx.createRadialGradient(x - width * .33, y - height * .35, 0,
-      x + width * .15, y + height * .1, Math.max(width, height));
-    shading.addColorStop(0, "#ffffff1c");
-    shading.addColorStop(.65, "#ffffff00");
-    shading.addColorStop(1, "#10121b28");
-    ctx.fillStyle = shading;
     ctx.fill();
   };
   for (const side of [-1, 1]) {
@@ -1109,6 +1119,7 @@ function drawDancer({dancer, position, feet}, c) {
   };
   drawProp(dancer, position, c);
   if (topView) {
+    drawHeldProp(dancer.prop?.type, position, ground, c);
     ctx.beginPath();
     ctx.arc(x, y, size, 0, Math.PI * 2);
     ctx.fillStyle = color;
@@ -1117,11 +1128,9 @@ function drawDancer({dancer, position, feet}, c) {
     ctx.lineWidth = isSelected ? 2 : 1;
     ctx.stroke();
   } else {
-    ctx.beginPath();
-    ctx.ellipse(x, y, c.scale * .24, c.scale * .17, 0, 0, Math.PI * 2);
-    ctx.fillStyle = "#121523aa";
-    ctx.fill();
     if (isSelected) {
+      ctx.beginPath();
+      ctx.ellipse(x, y, c.scale * .26, c.scale * .17, 0, 0, Math.PI * 2);
       ctx.strokeStyle = "#fff";
       ctx.lineWidth = 1.5;
       ctx.stroke();
@@ -1136,8 +1145,8 @@ function drawDancer({dancer, position, feet}, c) {
     ctx.lineWidth = 2;
     ctx.strokeStyle = color;
     ctx.stroke();
+    drawHeldProp(dancer.prop?.type, position, ground, c);
   }
-  drawHeldProp(dancer.prop?.type, position, ground, c);
   ctx.lineWidth = 1;
   if (project.showNames) {
     ctx.textAlign = "center";
@@ -1215,7 +1224,7 @@ function updatePanels(rebuildList = true) {
     for (const dancer of project.dancers) {
       const entry = button(dancer.name, () => select(dancer.id));
       entry.dataset.dancer = dancer.id;
-      entry.title = "雙擊或按 F2 編輯姓名與顏色";
+      entry.title = dancer.name + " · 雙擊編輯姓名與顏色";
       entry.ondblclick = () => openDancerEditor(dancer);
       entry.onkeydown = event => {
         if (event.key === "F2") {
@@ -1312,7 +1321,8 @@ function updatePanels(rebuildList = true) {
 function refreshTime() {
   const duration = audioDuration();
   el("time").textContent = time.toFixed(1) + (duration ? " / " + duration.toFixed(1) : "") + " 秒";
-  el("removeKey").disabled = playing || time === 0 || !project.frames.some(frame => frame.time === time);
+  const frameIndex = project.frames.findIndex(frame => frame.time === round(time));
+  el("removeKey").disabled = playing || frameIndex <= 0;
   el("key").disabled = playing;
   el("copy-frame").disabled = playing || !project.dancers.length;
   el("paste-frame").disabled = playing || !copiedFormation ||
@@ -1324,12 +1334,15 @@ function refreshTime() {
   const segment = activeSegment();
   el("draw-path").disabled = playing || !selected || !segment.length;
   el("bend-path").disabled = el("draw-path").disabled;
-  el("mirror-three").disabled = playing || !selected || project.dancers.length < 3;
   if (!playing) {
+    el("formation-context").textContent = round(time) + " 秒 · " +
+      (frameIndex >= 0 ? "隊形 " + (frameIndex + 1) : "尚未儲存隊形");
+    el("key").textContent = frameIndex >= 0 ? "更新站位" : "儲存為新隊形";
     el("jump-time").value = round(time);
     el("segment-label").textContent = segment.length ? "目前這段：" + segment[0].time + " → " + segment[1].time + " 秒" : "先儲存兩個隊形";
   }
   updateTrackHeads();
+  if (!playing) updateLightDurationEditor();
 }
 
 function refreshFrames() {
@@ -1351,7 +1364,7 @@ function positionTrackMarker(node, at) {
 }
 
 function updateTrackHeads() {
-  for (const id of ["light-track", "formation-track"]) {
+  for (const id of ["light-track", "face-track", "formation-track"]) {
     const lane = el(id);
     for (const node of lane.children) {
       if (node.dataset.head) positionTrackMarker(node, time);
@@ -1360,6 +1373,40 @@ function updateTrackHeads() {
     }
   }
 }
+
+function editableLightTrack(track) {
+  return track === "scenes" || track === "faceScenes" || track === "effect";
+}
+
+function lightClipDuration(track, cue) {
+  if (track === "effect") return cue.duration;
+  return cue.end === undefined ? 0 : cue.end - cue.time;
+}
+
+function updateLightDurationEditor() {
+  const item = trackSelection();
+  const visible = !!item && editableLightTrack(item.track);
+  el("light-duration-editor").hidden = !visible;
+  if (!visible) return;
+  const field = el("selected-light-duration");
+  if (document.activeElement !== field) field.value = round(lightClipDuration(item.track, item.cue)) || "";
+}
+
+function setLightClipDuration(track, cue, duration) {
+  const length = clamp(duration, track === "effect" ? .1 : .01,
+    Math.min(maxTime - cue.time, track === "effect" ? 600 : maxTime));
+  if (track === "effect") cue.duration = length;
+  else cue.end = cue.time + length;
+  commit();
+  el("status").textContent = "燈光片段時長為 " + round(length) + " 秒。";
+}
+
+el("apply-light-duration").onclick = () => {
+  const item = trackSelection();
+  const seconds = el("selected-light-duration").valueAsNumber;
+  if (!item || !editableLightTrack(item.track) || !Number.isFinite(seconds) || seconds <= 0) return;
+  setLightClipDuration(item.track, item.cue, seconds);
+};
 
 function formationMoveBounds(frame) {
   const index = project.frames.indexOf(frame);
@@ -1516,8 +1563,9 @@ function addTrackMarker(lane, cue, label, track) {
   node.trackCue = cue;
   node.dataset.time = cue.time;
   node.title = label + " · " + round(cue.time) + " 秒";
-  const duration = track === "scenes" && cue.end !== undefined ? cue.end - cue.time : 0;
-  const trim = track === "scenes" ? button("›", selectCue) : undefined;
+  const isLightClip = editableLightTrack(track);
+  const duration = isLightClip ? lightClipDuration(track, cue) : 0;
+  const trim = isLightClip && cue.time < maxTime ? button("↔", selectCue) : undefined;
   const position = (at, length = duration) => {
     positionTrackMarker(node, at);
     if (length) {
@@ -1565,7 +1613,7 @@ function addTrackMarker(lane, cue, label, track) {
     if (track === "formation") retimeFormation(cue, at);
     else {
       cue.time = at;
-      if (duration) cue.end = at + duration;
+      if (duration && track !== "effect") cue.end = at + duration;
       project.lighting[track].sort((a, b) => a.time - b.time);
     }
     seek(at);
@@ -1580,13 +1628,15 @@ function addTrackMarker(lane, cue, label, track) {
   lane.append(node);
   if (trim) {
     trim.className = cue.effectOnly ? "light-trim effect-overlay" : "light-trim";
-    trim.title = "拖曳調整燈光播放時長";
+    trim.title = "拖曳調整片段時長";
+    trim.trackCue = cue;
+    trim.dataset.time = cue.time;
     trim.setAttribute("aria-label", trim.title);
     trim.onpointerdown = event => {
       if (event.button !== 0 || trackDrag) return;
       selectedTrack = {cue, track};
       stop();
-      trackDrag = {node: trim, pointer: event.pointerId, startX: event.clientX, end: cue.end ?? cue.time};
+      trackDrag = {node: trim, pointer: event.pointerId, startX: event.clientX, end: cue.time + duration};
       trim.setPointerCapture(event.pointerId);
     };
     trim.onpointermove = event => {
@@ -1594,8 +1644,8 @@ function addTrackMarker(lane, cue, label, track) {
       const dx = event.clientX - trackDrag.startX;
       if (!trackDrag.moved && Math.abs(dx) < 3) return;
       trackDrag.moved = true;
-      trackDrag.end = clamp(round((cue.end ?? cue.time) + dx / Math.max(1, lane.getBoundingClientRect().width) * trackDuration()),
-        cue.time + .01, maxTime);
+      trackDrag.end = clamp(round(cue.time + duration + dx / Math.max(1, lane.getBoundingClientRect().width) * trackDuration()),
+        cue.time + (track === "effect" ? .1 : .01), Math.min(maxTime, track === "effect" ? cue.time + 600 : maxTime));
       position(cue.time, trackDrag.end - cue.time);
       node.textContent = "燈光 " + round(trackDrag.end - cue.time) + " 秒";
     };
@@ -1605,9 +1655,7 @@ function addTrackMarker(lane, cue, label, track) {
       trackDrag = undefined;
       if (!moved) return;
       trim.onclick = null;
-      cue.end = end;
-      commit();
-      el("status").textContent = "燈光片段播放 " + round(cue.end - cue.time) + " 秒。";
+      setLightClipDuration(track, cue, end - cue.time);
     };
     trim.onlostpointercapture = () => {
       if (trackDrag?.node !== trim) return;
@@ -1628,7 +1676,7 @@ function renderTracks() {
     label.style.left = part * 25 + "%";
     ruler.append(label);
   }
-  for (const id of ["light-track", "formation-track"]) {
+  for (const id of ["light-track", "face-track", "formation-track"]) {
     const lane = el(id);
     lane.replaceChildren();
     const line = document.createElement("i");
@@ -1644,13 +1692,17 @@ function renderTracks() {
   }
   for (const track of ["wash", "effect", "front", "scenes"]) {
     for (const cue of project.lighting[track]) {
-      const label = track === "scenes" ? (cue.end === undefined ? "燈光 " + round(cue.time) + "s" :
-        (cue.cycle ? (cue.flash ? "A/B 閃爍" : "A/B") : cue.flash ? "閃爍" : "燈光") + " " + round(cue.time) + "–" + round(cue.end) + "s")
+      const label = track === "scenes" ? lightSceneName(cue) + " " + round(cue.time) +
+        (cue.end === undefined ? "s" : "–" + round(cue.end) + "s")
         : lightingOptions[track][cue.value];
       addTrackMarker(el("light-track"), cue, cue.effectOnly ? "效果 · " + label : label, track);
     }
   }
   el("light-track").classList.toggle("has-overlays", project.lighting.scenes.some(cue => cue.effectOnly));
+  for (const cue of project.lighting.faceScenes) {
+    const label = cue.front.some(Boolean) ? "面光" : "面光全暗";
+    addTrackMarker(el("face-track"), cue, label + " " + round(cue.time) + "–" + round(cue.end) + "s", "faceScenes");
+  }
   project.frames.forEach((frame, index) => addTrackMarker(el("formation-track"), frame, "隊形 " + (index + 1), "formation"));
   for (let i = 0; i < project.frames.length - 1; i++) {
     addMoveClip(el("formation-track"), project.frames[i], project.frames[i + 1], i);
@@ -1659,15 +1711,33 @@ function renderTracks() {
   updateTrackHeads();
 }
 
-el("track-zoom").onchange = event => {
-  el("track-grid").style.width = Number(event.target.value) * 100 + "%";
-};
+function zoomTimeline(scale, clientX) {
+  const panel = el("multitrack-panel");
+  const grid = el("track-grid");
+  const previous = grid.getBoundingClientRect();
+  const viewport = panel.getBoundingClientRect();
+  const anchor = clientX ?? viewport.left + viewport.width / 2;
+  const fraction = clamp((anchor - previous.left) / Math.max(1, previous.width), 0, 1);
+  grid.style.width = scale * 100 + "%";
+  panel.scrollLeft += fraction * (grid.getBoundingClientRect().width - previous.width);
+  el("track-zoom").value = scale;
+  el("track-zoom-value").textContent = scale + "×";
+}
+
+el("track-zoom").oninput = event => zoomTimeline(Number(event.target.value));
+el("multitrack-panel").addEventListener("wheel", event => {
+  if (!event.ctrlKey && !event.target.closest("#track-ruler")) return;
+  event.preventDefault();
+  const scale = Number(el("track-zoom").value) || 1;
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 120 : 1);
+  zoomTimeline(round(clamp(scale - delta * .002, 1, 8)), event.clientX);
+}, {passive: false});
 
 function animationEnd() {
-  const {wash, effect, front, scenes} = project.lighting;
+  const {wash, effect, front, scenes, faceScenes} = project.lighting;
   const effectEnd = effect.at(-1);
   return Math.min(maxTime, Math.max(project.frames.at(-1).time,
-    wash.at(-1)?.time ?? 0, front.at(-1)?.time ?? 0, ...scenes.map(cue => cue.end ?? cue.time),
+    wash.at(-1)?.time ?? 0, front.at(-1)?.time ?? 0, ...scenes.map(cue => cue.end ?? cue.time), ...faceScenes.map(cue => cue.end),
     effectEnd ? effectEnd.time + effectEnd.duration : 0,
     ...project.dancers.map(dancer => dancer.actions?.length ? dancer.actions.at(-1).time + motionDuration : 0)));
 }
@@ -1786,7 +1856,11 @@ function worldAt(x, y, c) {
 }
 
 function dragPoint(x, y, c, origin) {
-  if (c.up >= .15) return worldAt(x, y, c);
+  if (c.up >= .15) {
+    const from = worldAt(origin.screenX, origin.screenY, c);
+    const to = worldAt(x, y, c);
+    return {x: origin.pose.x + to.x - from.x, z: origin.pose.z + to.z - from.z};
+  }
   const across = (x - origin.screenX) / c.scale;
   const forward = (y - origin.screenY) / (c.scale * .15);
   return {
@@ -1848,7 +1922,12 @@ function saveDrawnPath(dancer, [start, end], stroke) {
 }
 
 canvas.onpointerdown = event => {
-  if (event.button !== 0 || drag) return;
+  if (drag || event.button > 2) return;
+  if (event.button === 1 || event.button === 2) {
+    drag = {pointer: event.pointerId, x: event.clientX, y: event.clientY, pan: {...viewPan}};
+    canvas.setPointerCapture(event.pointerId);
+    return;
+  }
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left, y = event.clientY - rect.top;
   if (bendMode && selected && topView) {
@@ -1897,7 +1976,8 @@ canvas.onpointerdown = event => {
       commit();
       return;
     }
-    drag = {pointer: event.pointerId, x: event.clientX, y: event.clientY, angle, elevation, pan: {...audiencePan}};
+    drag = {pointer: event.pointerId, x: event.clientX, y: event.clientY, angle, elevation,
+      pan: audienceView || topView || event.shiftKey ? {...viewPan} : undefined};
   }
   canvas.setPointerCapture(event.pointerId);
 };
@@ -1918,10 +1998,10 @@ canvas.onpointermove = event => {
     const point = dragPoint(event.clientX - rect.left - drag.dx,
       event.clientY - rect.top - drag.dy, c, drag);
     drag.changed = editPose(drag.id, snapPose({...drag.pose, ...point}, drag.id, c, event.shiftKey)) || drag.changed;
-  } else if (audienceView) {
-    audiencePan = {
-      x: clamp(drag.pan.x + event.clientX - drag.x, -viewWidth * .4, viewWidth * .4),
-      y: clamp(drag.pan.y + event.clientY - drag.y, -viewHeight * .35, viewHeight * .35)
+  } else if (drag.pan) {
+    viewPan = {
+      x: clamp(drag.pan.x + event.clientX - drag.x, -viewWidth * zoom, viewWidth * zoom),
+      y: clamp(drag.pan.y + event.clientY - drag.y, -viewHeight * zoom, viewHeight * zoom)
     };
   } else if (!topView) {
     const yaw = drag.angle + (event.clientX - drag.x) * .008;
@@ -1930,6 +2010,7 @@ canvas.onpointermove = event => {
   }
   draw();
 };
+canvas.oncontextmenu = event => event.preventDefault();
 canvas.onlostpointercapture = () => {
   const finished = drag;
   drag = undefined;
@@ -1955,7 +2036,25 @@ canvas.onpointercancel = () => {
 };
 canvas.addEventListener("wheel", event => {
   event.preventDefault();
-  zoom = clamp(zoom * Math.exp(-event.deltaY * .001), .5, 3);
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewHeight : 1);
+  const rect = canvas.getBoundingClientRect();
+  const x = event.clientX - rect.left, y = event.clientY - rect.top;
+  const previous = camera();
+  const ratioBefore = zoom;
+  zoom = clamp(zoom * Math.exp(-delta * (topView ? .006 : .004)), .4, topView ? 5 : 3);
+  const ratio = zoom / ratioBefore;
+  const next = camera();
+  viewPan.x += x - next.cx - (x - previous.cx) * ratio;
+  viewPan.y += y - next.cy - (y - previous.cy) * ratio;
+  if (drag?.pan) {
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    drag.pan = {...viewPan};
+  } else if (drag?.id) {
+    const pose = posesAt(time)[drag.id];
+    const [screenX, screenY] = projectPoint(pose.x, heightAt(pose.z, pose.x), pose.z, camera());
+    Object.assign(drag, {pose, screenX, screenY, dx: x - screenX, dy: y - screenY});
+  }
   draw();
 }, {passive: false});
 
@@ -1981,12 +2080,14 @@ for (const name of Object.keys(limits)) {
   };
 }
 
-function usePreset(preset) {
+function usePreset(preset, resetStage = false) {
   stop();
   const oldStage = project.stage;
   const stage = {preset, ...presets[preset]};
+  const xScale = resetStage ? 1 : stage.width / oldStage.width;
+  const zScale = resetStage ? 1 : stage.depth / oldStage.depth;
   const remap = pose => bounded({
-    ...pose, x: pose.x * stage.width / oldStage.width, z: pose.z * stage.depth / oldStage.depth
+    ...pose, x: pose.x * xScale, z: pose.z * zScale
   }, stage);
   for (const frame of project.frames) {
     for (const {id} of project.dancers) {
@@ -1998,13 +2099,18 @@ function usePreset(preset) {
       control: point.control && remap(point.control)}));
   }
   project.stage = stage;
-  project.truss.z = trussPosition(stage, stage.preset === oldStage.preset ? project.truss.z : defaultTrussZ(stage));
+  project.truss.z = trussPosition(stage, !resetStage && stage.preset === oldStage.preset ? project.truss.z : defaultTrussZ(stage));
   project.truss.rearLayout = trussLayoutVersion;
   zoom = 1;
+  if (resetStage) viewPan = {x: 0, y: 0};
   commit();
 }
 
 el("preset").onchange = event => usePreset(event.target.value);
+el("reset-stage").onclick = () => {
+  usePreset(project.stage.preset, true);
+  el("status").textContent = "舞台已回到預設尺寸與桁架位置。";
+};
 el("route-mode").onclick = () => {
   if (playing) seek(round(time));
   routeMode = !routeMode;
@@ -2045,27 +2151,6 @@ el("bend-path").onclick = () => {
   }
   draw();
 };
-el("mirror-three").onclick = () => {
-  if (!selected || project.dancers.length < 3) return;
-  const poses = posesAt(time);
-  const center = poses[selected];
-  const nearest = project.dancers.filter(dancer => dancer.id !== selected)
-    .sort((a, b) => Math.hypot(poses[a.id].x - center.x, poses[a.id].z - center.z) -
-      Math.hypot(poses[b.id].x - center.x, poses[b.id].z - center.z)).slice(0, 2);
-  nearest.sort((a, b) => poses[a.id].x - poses[b.id].x);
-  const room = project.stage.width / 2 - Math.abs(center.x);
-  if (room < .3) {
-    el("status").textContent = "中間舞者太靠近舞台邊緣，請先移到可左右排列的位置。";
-    return;
-  }
-  const spacing = Math.min(room, Math.max(.6, nearest.reduce((sum, dancer) =>
-    sum + Math.abs(poses[dancer.id].x - center.x), 0) / 2));
-  const frame = currentFrame();
-  frame.poses[nearest[0].id] = bounded({...poses[nearest[0].id], x: center.x - spacing, z: center.z});
-  frame.poses[nearest[1].id] = bounded({...poses[nearest[1].id], x: center.x + spacing, z: center.z});
-  commit();
-  el("status").textContent = nearest[0].name + "、" + nearest[1].name + "已移到選取舞者的左右等距位置。";
-};
 function setDancerTiming(arrive) {
   const at = round(time);
   const dancer = project.dancers.find(item => item.id === selected);
@@ -2105,22 +2190,28 @@ for (const id of ["perspective", "top", "audience"]) {
       angle = defaultAngle;
       elevation = defaultElevation;
       zoom = 1;
-      audiencePan = {x: 0, y: 0};
+      viewPan = {x: 0, y: 0};
     }
     topView = id === "top";
     audienceView = id === "audience";
-    el("view-hint").textContent = audienceView ? "拖曳空白處平移 · 滾輪縮放 · 再點觀眾視角回到預設" :
-      "拖曳舞者移動 · 拖曳空白旋轉 · 滾輪縮放";
+    updateViewHint();
     for (const mode of ["perspective", "top", "audience"]) el(mode).setAttribute("aria-pressed", mode === id);
     draw();
   };
+}
+
+function updateViewHint() {
+  el("view-hint").textContent = topView || audienceView
+    ? "拖曳舞者移動 · 拖曳空白處平移 · 滾輪縮放"
+    : "左鍵拖空白旋轉 · 右鍵拖曳平移 · 滾輪縮放";
 }
 
 el("reset-camera").onclick = () => {
   angle = defaultAngle;
   elevation = defaultElevation;
   zoom = 1;
-  audiencePan = {x: 0, y: 0};
+  viewPan = {x: 0, y: 0};
+  updateViewHint();
   resize();
 };
 
@@ -2194,7 +2285,26 @@ el("jump-time").onchange = event => {
   if (Number.isFinite(at)) seek(round(clamp(at, 0, maxTime)));
 };
 el("removeKey").onclick = () => {
-  removeFormation(project.frames.find(frame => frame.time === time));
+  removeFormation(project.frames.find(frame => frame.time === round(time)));
+};
+
+el("clear-show-edits").onclick = () => {
+  stop();
+  project.frames = [project.frames[0]];
+  delete project.frames[0].clip;
+  for (const dancer of project.dancers) {
+    dancer.route = [];
+    dancer.actions = [];
+  }
+  project.light.on = false;
+  project.lighting = readLighting({bpm: project.lighting.bpm, firstBeat: project.lighting.firstBeat});
+  selectedTrack = undefined;
+  selectedClip = undefined;
+  trackClipboard = undefined;
+  copiedFormation = undefined;
+  seek(0);
+  commit();
+  el("status").textContent = "已清空燈光與後續隊形，保留起始站位。可按復原。";
 };
 
 function removeFormation(frame) {
@@ -2283,35 +2393,6 @@ document.addEventListener("keydown", event => {
     }
   }
 });
-el("export").onclick = () => {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(project, null, 2)], {type: "application/json"}));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "stage-studio.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
-el("import").onclick = () => el("file").click();
-el("file").onchange = async event => {
-  const file = event.target.files[0];
-  if (!file) return;
-  try {
-    const imported = validate(JSON.parse(await file.text()));
-    stop();
-    project = imported;
-    selected = project.dancers[0]?.id;
-    time = 0;
-    resetLightDraft();
-    showDimensions();
-    commit();
-    el("status").textContent = "已匯入 " + file.name;
-  } catch {
-    el("status").textContent = "匯入失敗，請選擇 Stage Studio 匯出的 JSON。";
-  } finally {
-    event.target.value = "";
-  }
-};
-
 el("load-audio").onclick = () => el("audio-file").click();
 el("audio-file").onchange = event => {
   const file = event.target.files[0];
@@ -2397,9 +2478,11 @@ el("truss-z").onchange = event => {
 
 function resetLightDraft() {
   lightOverride = false;
+  frontOverride = false;
   lightPreviewRunning = false;
   cancelAnimationFrame(lightPreviewFrame);
   lightDraft = readLightScene(activeLightScene(time));
+  frontDraft = [...(activeFaceScene(time)?.front ?? lightDraft.front)];
   showLightConsole();
 }
 
@@ -2432,11 +2515,20 @@ function currentLightPattern(scene) {
   }) ?? "custom";
 }
 
+function lightSceneName(cue) {
+  if (cue.blackout) return "全暗";
+  if (cue.effects.includes("fast")) return "爆閃";
+  if (cue.effects.includes("flow")) return cue.flash ? "流動閃爍" : "流動";
+  if (cue.cycle) return cue.flash ? "雙色交替閃" : "雙色交替";
+  return cue.flash ? "閃爍" : "常亮";
+}
+
 const washInputs = Array.from({length: 6}, (_, index) => {
   const label = document.createElement("label");
   const input = document.createElement("input");
   input.type = "color";
   input.oninput = () => {
+    lightDraft.blackout = false;
     lightDraft[lightDraft.bank][index] = input.value;
     previewLights();
   };
@@ -2446,26 +2538,50 @@ const washInputs = Array.from({length: 6}, (_, index) => {
 });
 const frontButtons = frontChannels.map((name, index) => {
   const node = button(name, () => {
-    lightDraft.front[index] = !lightDraft.front[index];
+    frontDraft[index] = !frontDraft[index];
+    frontOverride = true;
     showLightConsole();
-    previewLights();
+    draw();
   }, false);
   el("front-bank").append(node);
   return node;
 });
 
+el("front-all-off").onclick = () => {
+  frontDraft = frontChannels.map(() => false);
+  frontOverride = true;
+  showLightConsole();
+  draw();
+};
+el("save-face-scene").onclick = () => {
+  const at = round(time);
+  const end = Math.min(maxTime, at + beatSeconds() * basicLightBeats);
+  if (end <= at) return;
+  const cue = {time: at, end, front: [...frontDraft]};
+  project.lighting.faceScenes = [...project.lighting.faceScenes.filter(item => !sameCueSlot("faceScenes", cue, item, at)), cue]
+    .sort((a, b) => a.time - b.time);
+  selectedTrack = {track: "faceScenes", cue};
+  frontOverride = false;
+  commit();
+  el("status").textContent = "已加入面光軌。";
+};
+
 function showLightConsole() {
+  const basicPattern = el("simple-light-pattern").value;
+  el("simple-light-color-row").hidden = basicPattern === "blackout";
+  el("simple-second-color-row").hidden = basicPattern !== "alternatePulse";
+  el("simple-burst-seconds-row").hidden = basicPattern !== "burst";
+  el("simple-light-bpm").hidden = ["burst", "steady", "blackout"].includes(basicPattern);
+  el("simple-light-bpm").textContent = (project.lighting.bpm ?? 120) + " BPM";
   el("effect-only").checked = lightDraft.effectOnly;
   el("bank-selector").hidden = lightDraft.effectOnly || !lightDraft.cycle;
-  el("double-palette").hidden = lightDraft.effectOnly || !lightDraft.cycle;
-  el("single-palette").hidden = lightDraft.effectOnly || lightDraft.cycle;
-  for (const id of ["apply-bank-preset", "wash-bank", "front-light-controls"]) el(id).hidden = lightDraft.effectOnly;
+  el("wash-bank").hidden = lightDraft.effectOnly;
   for (const bank of ["a", "b"]) el("bank-" + bank).setAttribute("aria-pressed", lightDraft.bank === bank);
   el("bank-cycle").checked = lightDraft.cycle;
   el("bank-flash").checked = lightDraft.flash;
   el("light-pattern").value = currentLightPattern(lightDraft);
-  el("preview-light-combo").textContent = lightPreviewRunning ? "重新試播" : "試播組合";
-  el("stop-light-combo").disabled = !lightPreviewRunning;
+  el("preview-light-combo").textContent = lightPreviewRunning ? "停止試播" : "試播燈光";
+  el("preview-light-combo").setAttribute("aria-pressed", lightPreviewRunning);
   el("song-bpm").value = project.lighting.bpm ?? 120;
   el("first-beat-time").textContent = round(project.lighting.firstBeat) + " 秒";
   el("bank-clock").value = lightDraft.clock;
@@ -2478,10 +2594,10 @@ function showLightConsole() {
     input.value = lightDraft[lightDraft.bank][index];
     input.disabled = index >= project.light.count;
   });
-  frontButtons.forEach((node, index) => node.setAttribute("aria-pressed", lightDraft.front[index]));
+  frontButtons.forEach((node, index) => node.setAttribute("aria-pressed", frontDraft[index]));
   el("lighting-list").replaceChildren(...project.lighting.scenes.map(cue => {
     const row = document.createElement("div");
-    const label = cue.cycle ? (cue.flash ? "A/B 交替閃爍" : "A/B 交替") : cue.flash ? "閃爍" : cue.bank.toUpperCase() + " 組";
+    const label = lightSceneName(cue);
     const title = round(cue.time) + (cue.end === undefined ? "" : "–" + round(cue.end)) +
       " 秒 · " + (cue.effectOnly ? "效果 · " : "") + label;
     row.append(button(title, () => {
@@ -2499,6 +2615,43 @@ function showLightConsole() {
     return row;
   }));
 }
+
+function applyBasicLighting() {
+  const pattern = el("simple-light-pattern").value;
+  const blackout = pattern === "blackout";
+  const [cycle, flash, flow] = lightPatterns[pattern] ?? lightPatterns.steady;
+  const firstColor = blackout ? "#000000" : basicLightColors[el("simple-light-color").value];
+  const secondColor = blackout ? "#000000" : basicLightColors[el("simple-second-color").value];
+  lightDraft = {...lightDraft, a: Array(6).fill(firstColor), b: Array(6).fill(secondColor),
+    bank: "a", blackout, effectOnly: false, cycle, flash, effects: pattern === "burst" ? ["fast"] : flow ? ["flow"] : [],
+    clock: "beat", beats: 1};
+  if (blackout) lightDraft.front = frontChannels.map(() => false);
+}
+
+function basicLightingDuration() {
+  if (el("simple-light-pattern").value === "burst") {
+    return clamp(finiteOr(el("simple-burst-seconds").valueAsNumber, 2), .5, 600);
+  }
+  return beatSeconds() * basicLightBeats;
+}
+
+el("simple-light-pattern").onchange = showLightConsole;
+el("toggle-advanced-light").onclick = () => {
+  const panel = el("advanced-lighting");
+  panel.hidden = !panel.hidden;
+  el("toggle-advanced-light").setAttribute("aria-expanded", !panel.hidden);
+  el("toggle-advanced-light").textContent = panel.hidden ? "進階設定" : "收起進階設定";
+};
+el("add-simple-light").onclick = () => {
+  const at = round(time);
+  const end = Math.min(maxTime, at + basicLightingDuration());
+  if (end <= at) {
+    el("status").textContent = "時間軸已到上限。";
+    return;
+  }
+  applyBasicLighting();
+  saveLightScene(at, end);
+};
 
 el("effect-only").onchange = event => {
   lightDraft.effectOnly = event.target.checked;
@@ -2524,13 +2677,24 @@ el("light-pattern").onchange = event => {
   showLightConsole();
   previewLights();
 };
-el("preview-light-combo").onclick = () => {
-  const start = parseLightTime(el("light-range-start").value);
-  const end = parseLightTime(el("light-range-end").value);
-  lightPreviewDuration = end > start ? end - start : Infinity;
+function startLightPreview(duration) {
+  lightPreviewDuration = duration;
   lightPreviewRunning = true;
   showLightConsole();
   previewLights();
+}
+el("preview-light-combo").onclick = () => {
+  if (lightPreviewRunning) {
+    stopLightCombo();
+    return;
+  }
+  applyBasicLighting();
+  startLightPreview(basicLightingDuration());
+};
+el("preview-advanced-light").onclick = () => {
+  const start = parseLightTime(el("light-range-start").value);
+  const end = parseLightTime(el("light-range-end").value);
+  startLightPreview(end > start ? end - start : Infinity);
 };
 function stopLightCombo() {
   lightPreviewRunning = false;
@@ -2539,7 +2703,6 @@ function stopLightCombo() {
   showLightConsole();
   draw();
 }
-el("stop-light-combo").onclick = stopLightCombo;
 el("bank-cycle").onchange = event => {
   lightDraft.cycle = event.target.checked;
   showLightConsole();
@@ -2575,19 +2738,6 @@ el("bank-interval").onchange = event => {
   showLightConsole();
   previewLights();
 };
-el("apply-bank-preset").onclick = () => {
-  if (lightDraft.cycle) {
-    const [a, b] = bankPatterns[el("bank-preset").value];
-    lightDraft.a = Array.from(a, key => bankColors[key]);
-    lightDraft.b = Array.from(b, key => bankColors[key]);
-  } else {
-    const palette = singlePalettes[el("single-bank-preset").value];
-    lightDraft[lightDraft.bank] = Array.from(palette, key => bankColors[key] ?? "#fff5e6");
-  }
-  showLightConsole();
-  previewLights();
-};
-
 for (const effect of ["fast", "slow", "flow"]) {
   el("stack-" + effect).onchange = event => {
     lightDraft.effects = lightDraft.effects.filter(item => item !== effect);
@@ -2647,13 +2797,8 @@ function showDimensions() {
   el("preset").value = project.stage.preset;
   el("venue-options").hidden = !ntu;
   el("venue-note").textContent = ntu ? "固定場地 · 高差 1.80 m · 中央四個踏面（不含平台），第四階至上平台高 0.20 m" : "";
-  if (ntu) {
-    for (const name of ["run", "lower", "sideWidth", "sideSteps"]) {
-      el(name).value = project.stage[name];
-      el(name).readOnly = true;
-    }
-    el("zones").checked = project.stage.zones;
-  }
+  el("custom-stage-dimensions").hidden = ntu;
+  el("zones").checked = Boolean(project.stage.zones);
   for (const [name] of lightFields) el("light-" + name).value = project.light[name];
   el("light-on").checked = project.light.on;
   el("light-color").value = project.light.color;

@@ -17,12 +17,16 @@
 .track-lane button{position:absolute;top:5px;padding:2px 5px;white-space:nowrap;color:#121421;background:#a4e1ed;border-color:transparent;cursor:ew-resize;touch-action:none}
 #formation-track button{background:#bdabff}
 .track-lane button[aria-pressed=true]{outline:2px solid #fff;outline-offset:-2px}
-#light-track button.light-range{overflow:hidden;text-overflow:ellipsis;min-width:12px;background:#a4e1ed}
-#light-track button.light-trim{z-index:3;padding:2px 3px;background:#ffdf93;cursor:ew-resize}
+.track-lane button.light-range{overflow:hidden;text-overflow:ellipsis;min-width:12px;background:#a4e1ed}
+.track-lane button.light-trim{z-index:3;width:16px;padding:2px 0;background:#ffdf93;cursor:ew-resize}
+.track-lane button.light-trim[aria-pressed=true]{z-index:4}
+#face-track button.light-range{background:#f3c98a}
 #light-track.has-overlays{height:60px}
 #light-track button.effect-overlay{top:32px;background:#f3b680}
 .track-playhead{position:absolute;top:0;bottom:0;width:2px;background:#ffdf93;pointer-events:none;z-index:2}
-#multitrack-panel{overflow-x:auto}
+#multitrack-panel{max-height:clamp(78px,20dvh,155px);overflow:auto;overscroll-behavior:contain}
+.track-lane{touch-action:pan-y}
+.track-ruler{cursor:zoom-in}
 #formation-track{height:66px}
 #formation-track>button{top:38px}
 .move-clip{position:absolute;top:4px;height:28px;background:#655195;color:#fff;border:1px solid #bda9ff;border-radius:5px;display:flex;min-width:12px;touch-action:none;overflow:hidden}
@@ -36,15 +40,27 @@ dialog{background:#171a23;color:#ececf4;border:1px solid #525971;border-radius:1
 dialog::backdrop{background:#090c14a0}
 body{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
 header{padding:6px 12px}
+button{font-size:12px;line-height:1.25;padding:3px 6px}
+.controls{gap:5px}
+.formation-actions{gap:5px}
+#key{justify-self:start}
+#toggle-advanced-light{margin:3px 0}
 main{height:auto;min-height:0;min-width:0;grid-template-rows:minmax(0,1fr);overflow:hidden}
-.view{min-height:0;height:auto;overflow:hidden}
-.viewbar{right:10px;display:flex;flex-wrap:wrap;gap:4px}
-.viewbar button{padding:4px 6px}
+.view{min-height:0;height:auto;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.viewbar{position:static;display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:5px 8px;background:#151924}
+.viewbar button{padding:3px 5px}
+#list{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin-bottom:7px}
+#list button{min-width:0;padding:3px 5px;min-height:27px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#list button i{width:7px;height:7px;margin-right:4px}
+#add{padding:4px 7px;font-size:12px}
+.stage-surface{position:relative;min-width:0;min-height:0;overflow:hidden}
+.view .hint{position:static;padding:3px 8px;background:#151924}
+.formation-actions{display:grid;gap:8px}
 canvas{position:absolute;inset:0}
 aside{min-height:0;min-width:0;overscroll-behavior:contain}
 footer{padding:5px 12px 7px;min-width:0;max-height:48dvh;overflow:auto;overscroll-behavior:contain}
 footer .controls{gap:4px 8px}
-footer .controls button{padding:4px 7px}
+footer .controls button{padding:3px 6px}
 footer label{margin:2px 0}
 .track-grid{margin:3px 0}
 #status:empty{display:none}
@@ -61,15 +77,58 @@ footer label{margin:2px 0}
   .move-clip{height:24px}
 }
 </style>
-<header><h1>Stage Studio <span>舞台走位</span></h1><button id="import">匯入 JSON</button><button id="export">匯出 JSON</button><input type="file" id="file" accept=".json,application/json" hidden></header>
+<header><h1>Stage Studio <span>舞台走位</span></h1><button id="reset-stage">舞台回到預設</button><button id="reset-camera" title="重置舞台視角">Reset</button></header>
 <main>
   <aside><details open><summary>舞者</summary><div id="list"></div><button class="primary" id="add">＋ 新增舞者</button>
     </details>
-    <details open><summary>走位路徑</summary>
+    <details><summary>舞者屬性</summary><div id="inspector"></div></details>
+    <details><summary>舞台設定</summary>
+    <label class="venue-field">場地預設 <select id="preset">
+      <option value="ntu">臺大舊體育館後</option>
+      <option value="generic">通用階梯舞台</option>
+    </select></label>
+    <small id="venue-note"></small>
+    <div id="custom-stage-dimensions">
+    <label>寬度 m <input id="width" type="number" min="3" max="40" step="0.5"></label>
+    <label>深度 m <input id="depth" type="number" min="3" max="40" step="0.5"></label>
+    <label>階梯級數 <input id="steps" type="number" min="0" max="10" step="1"></label>
+    <label>標準級高 m <input id="rise" type="number" min="0.05" max="1" step="0.05"></label>
+    </div>
+    <div id="venue-options">
+      <small>攝影區暫離舞台前緣 2.5 m，預熱區在畫面右側滅火區外。</small>
+      <label>顯示側區 <input id="zones" type="checkbox"></label>
+    </div>
+    </details>
+  </aside>
+  <section class="view" aria-label="舞台預覽">
+    <div class="viewbar">
+      <button id="perspective" aria-pressed="true">立體</button>
+      <button id="top" aria-pressed="false">俯視</button>
+      <button id="audience" aria-pressed="false">觀眾視角</button>
+      <button id="toggle-names">隱藏姓名</button>
+    </div>
+    <div class="stage-surface"><canvas id="stage" aria-label="階梯舞台。舞者也可在屬性面板用鍵盤編輯。"></canvas></div>
+    <small class="hint" id="view-hint">左鍵拖空白旋轉 · 右鍵拖曳平移 · 滾輪縮放</small>
+  </section>
+  <aside>
+    <details open><summary>隊形</summary>
+      <div class="formation-actions">
+        <small id="formation-context"></small>
+        <button id="key" class="primary">新增隊形</button>
+        <div class="controls"><button id="copy-frame">複製站位</button><button id="paste-frame" disabled>貼到這裡</button><button id="removeKey">刪除這個隊形</button></div>
+      </div>
+      <button id="clear-show-edits">清空燈光與後續隊形</button>
+  <div id="clip-editor" class="controls" hidden>
+    <output id="clip-label"></output>
+    <label>片段起點（秒） <input id="clip-start" type="number" min="0" step=".01"></label>
+    <label>片段終點（秒） <input id="clip-end" type="number" min="0" step=".01"></label>
+    <button id="apply-clip">套用片段時間</button>
+  </div>
+    </details>
+    <details><summary>走位路徑</summary>
     <button id="route-mode" aria-pressed="false">編輯路徑</button>
     <button id="draw-path" aria-pressed="false">手繪此段路徑</button>
     <button id="bend-path" aria-pressed="false">控制點曲線</button>
-    <button id="mirror-three">三人左右等距</button>
     <button id="hold-dancer">舞者停留到此刻</button>
     <button id="arrive-dancer">舞者在此刻抵達</button>
     <label>路徑形狀 <select id="route-shape"><option value="line">直線</option><option value="curve">曲線</option></select></label>
@@ -77,10 +136,40 @@ footer label{margin:2px 0}
     <button id="remove-route" disabled>刪除此路徑點</button>
     <div id="route-list" aria-label="舞者路徑點"></div>
     </details>
-  </aside>
-  <section class="view" aria-label="舞台預覽"><div class="viewbar"><button id="perspective" aria-pressed="true">立體</button> <button id="top" aria-pressed="false">俯視</button> <button id="audience" aria-pressed="false">觀眾視角</button> <button id="reset-camera">重置視角</button> <button id="toggle-names">隱藏姓名</button></div><canvas id="stage" aria-label="階梯舞台。舞者也可在屬性面板用鍵盤編輯。"></canvas><small class="hint" id="view-hint">拖曳舞者移動 · 拖曳空白旋轉 · 滾輪縮放</small></section>
-  <aside>
-    <details open><summary>燈光組合</summary>
+    <details open><summary>燈光</summary>
+    <div id="simple-lighting">
+      <label>燈光方式 <select id="simple-light-pattern">
+        <option value="pulse">全組跟拍閃</option>
+        <option value="flowPulse">逐燈流動閃</option>
+        <option value="alternatePulse">雙色交替閃</option>
+        <option value="steady">常亮</option>
+        <option value="blackout">全暗</option>
+        <optgroup label="特殊效果"><option value="burst">爆閃</option></optgroup>
+      </select></label>
+      <label id="simple-light-color-row">燈色 <select id="simple-light-color">
+        <option value="red">紅</option><option value="amber">橙黃</option><option value="green">綠</option>
+        <option value="blue">藍</option><option value="purple">紫</option><option value="white">白</option>
+      </select></label>
+      <label id="simple-burst-seconds-row" hidden>爆閃秒數 <input id="simple-burst-seconds" type="number" min=".5" max="600" step=".1" value="2"></label>
+      <label id="simple-second-color-row" hidden>第二色 <select id="simple-second-color">
+        <option value="red">紅</option><option value="amber">橙黃</option><option value="green">綠</option>
+        <option value="blue" selected>藍</option><option value="purple">紫</option><option value="white">白</option>
+      </select></label>
+      <small id="simple-light-bpm"></small>
+    </div>
+    <div class="controls">
+      <button id="preview-light-combo" aria-pressed="false">試播燈光</button>
+      <button id="add-simple-light" class="primary">加到目前時間</button>
+    </div>
+    </details>
+    <details><summary>六顆面光</summary>
+      <div id="front-bank" class="controls"></div>
+      <div class="controls"><button id="front-all-off">面光全暗</button><button id="save-face-scene">加入面光軌</button></div>
+    </details>
+    <button id="toggle-advanced-light" aria-expanded="false" aria-controls="advanced-lighting">進階設定</button>
+    <div id="advanced-lighting" hidden>
+    <details><summary>進階燈光組合</summary>
+    <button id="preview-advanced-light">試播進階組合</button>
     <label>只疊加效果 <input id="effect-only" type="checkbox"></label>
     <label>變化方式 <select id="light-pattern">
       <option value="steady">固定顏色</option><option value="alternate">雙色交替</option>
@@ -88,17 +177,6 @@ footer label{margin:2px 0}
       <option value="flow">流動</option><option value="flowPulse">流動閃爍</option>
       <option value="flowAlternate">雙色流動</option><option value="custom">自訂疊加</option>
     </select></label>
-    <label id="single-palette">配色 <select id="single-bank-preset">
-      <option value="warm">暖橙</option><option value="cool">冷藍</option><option value="purple">紫粉</option>
-      <option value="red">紅</option><option value="blue">藍</option><option value="white">暖白</option>
-    </select></label>
-    <label id="double-palette" hidden>兩組配色 <select id="bank-preset">
-      <option value="interleave">紅藍交錯</option><option value="split">紅藍各半</option>
-      <option value="swap">紅藍切換</option><option value="tricolor">紅黃藍交錯</option>
-      <option value="warm">暖橙與紅</option><option value="cool">深藍與冷紫</option><option value="pink">粉紅與紫</option>
-    </select></label>
-    <button id="apply-bank-preset">套用配色</button>
-    <div class="controls"><button id="preview-light-combo" class="primary">試播組合</button><button id="stop-light-combo" disabled>停止試播</button></div>
     <div class="controls" id="bank-selector" hidden>
       <button id="bank-a" aria-pressed="true">A 組</button>
       <button id="bank-b" aria-pressed="false">B 組</button>
@@ -117,10 +195,7 @@ footer label{margin:2px 0}
     </details>
     <div id="wash-bank" aria-label="目前組別染色燈"></div>
     </details>
-    <details id="front-light-controls" open><summary>六顆面光</summary>
-    <div id="front-bank" class="controls"></div>
-    </details>
-    <details open><summary>燈光片段</summary>
+    <details><summary>燈光片段</summary>
     <div class="controls">
       <button id="light-all-off">全暗</button><button id="save-light-scene">儲存到目前秒數</button>
       <button id="save-light-beat">儲存到最近拍點</button>
@@ -141,51 +216,31 @@ footer label{margin:2px 0}
     <label>照射半徑 m <input id="light-radius" type="number" min=".1" max="20" step="0.1"></label>
     <label>亮度 % <input id="light-intensity" type="range" min="0" max="100"></label>
     </details>
-    <details><summary>舞台設定</summary>
-    <label class="venue-field">場地預設 <select id="preset">
-      <option value="ntu">臺大舊體育館後</option>
-      <option value="generic">通用階梯舞台</option>
-    </select></label>
-    <small id="venue-note"></small>
-    <label>寬度 m <input id="width" type="number" min="3" max="40" step="0.5"></label>
-    <label>深度 m <input id="depth" type="number" min="3" max="40" step="0.5"></label>
-    <label>階梯級數 <input id="steps" type="number" min="0" max="10" step="1"></label>
-    <label>標準級高 m <input id="rise" type="number" min="0.05" max="1" step="0.05"></label>
-    <div id="venue-options">
-      <label>每級深度 m <input id="run" type="number" min="0.1" max="5" step="0.05"></label>
-      <label>下平台深度 m <input id="lower" type="number" min="0.5" max="20" step="0.1"></label>
-      <label>側梯寬度 m <input id="sideWidth" type="number" min="0.3" max="3" step="0.1"></label>
-      <label>側梯級數 <input id="sideSteps" type="number" min="1" max="20" step="1"></label>
-      <small>攝影區暫離舞台前緣 2.5 m，預熱區在畫面右側滅火區外。</small>
-      <label>顯示側區 <input id="zones" type="checkbox"></label>
     </div>
-    </details>
-    <details open><summary>舞者屬性</summary><div id="inspector"></div></details>
   </aside>
 </main>
 <footer>
   <div class="controls">
     <button id="play" class="primary">▶ 播放</button><output id="time"></output>
-    <button id="key">儲存隊形</button><button id="copy-frame">複製隊形</button><button id="paste-frame" disabled>貼上隊形</button><button id="removeKey">刪除隊形</button>
     <button id="undo-edit" title="Ctrl+Z" disabled>復原</button><button id="redo-edit" title="Ctrl+Y 或 Ctrl+Shift+Z" disabled>重做</button>
     <button id="load-audio">載入音樂</button><button id="clear-audio" hidden>移除音樂</button><small id="audio-label"></small>
     <input id="audio-file" type="file" accept="audio/*" hidden><audio id="audio" preload="metadata" hidden></audio>
-    <label>時間軸縮放 <select id="track-zoom"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+    <label>時間軸縮放 <input id="track-zoom" type="range" min="1" max="8" step=".01" value="1"><output id="track-zoom-value">1×</output></label>
   </div>
-  <div id="multitrack-panel"><div id="track-grid" class="track-grid">
-    <span></span><div id="track-ruler" class="track-ruler" aria-hidden="true"></div>
-    <span>燈光軌</span><div id="light-track" class="track-lane" aria-label="燈光時間點"></div>
+  <div id="multitrack-panel" tabindex="0" aria-label="軌道，滾輪上下捲動，Ctrl 加滾輪縮放"><div id="track-grid" class="track-grid">
+    <span></span><div id="track-ruler" class="track-ruler" title="滾輪縮放時間軸" aria-hidden="true"></div>
     <span>隊形軌</span><div id="formation-track" class="track-lane" aria-label="隊形時間點"></div>
+    <span>燈光軌</span><div id="light-track" class="track-lane" aria-label="燈光時間點"></div>
+    <span>面光軌</span><div id="face-track" class="track-lane" aria-label="面光時間點"></div>
   </div></div>
-  <div id="clip-editor" class="controls" hidden>
-    <output id="clip-label"></output>
-    <label>片段起點（秒） <input id="clip-start" type="number" min="0" step=".01"></label>
-    <label>片段終點（秒） <input id="clip-end" type="number" min="0" step=".01"></label>
-    <button id="apply-clip">套用片段時間</button>
-  </div>
+
   <div class="controls">
     <label>跳到秒數 <input id="jump-time" type="number" min="0" max="86400" step=".01"></label>
     <small id="segment-label"></small>
+    <div id="light-duration-editor" class="controls" hidden>
+      <label>燈光片段長度（秒） <input id="selected-light-duration" type="number" min=".01" max="86400" step=".01"></label>
+      <button id="apply-light-duration">設定時長</button>
+    </div>
   </div>
   <div role="status" id="status"></div>
 </footer>
