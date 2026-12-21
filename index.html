@@ -27,7 +27,7 @@
     </div>
     </details>
   </aside>
-  <section class="view" aria-label="舞台預覽">
+  <section id="stage-view" class="view" aria-label="舞台預覽">
     <div class="viewbar">
       <button id="perspective" aria-pressed="true">立體</button>
       <button id="top" aria-pressed="false">俯視</button>
@@ -37,6 +37,11 @@
     </div>
     <div class="stage-surface"><canvas id="stage" aria-label="階梯舞台。舞者也可在屬性面板用鍵盤編輯。"></canvas></div>
     <small class="hint" id="view-hint">左鍵拖空白旋轉 · 右鍵拖曳平移 · 滾輪縮放</small>
+    <div id="fullscreen-controls" class="fullscreen-controls" hidden>
+      <button id="fullscreen-play" class="primary">▶ 播放</button>
+      <output id="fullscreen-time" aria-live="off"></output>
+      <button id="fullscreen-exit">退出全螢幕</button>
+    </div>
   </section>
   <aside>
     <details open><summary>隊形</summary>
@@ -150,6 +155,7 @@
 <footer>
   <div class="controls">
     <button id="play" class="primary">▶ 播放</button><output id="time"></output>
+    <button id="fullscreen-start">全螢幕播放</button>
     <button id="undo-edit" title="Ctrl+Z" disabled>復原</button><button id="redo-edit" title="Ctrl+Y 或 Ctrl+Shift+Z" disabled>重做</button>
     <button id="load-audio">載入音樂</button><button id="clear-audio" hidden>移除音樂</button><small id="audio-label"></small>
     <input id="audio-file" type="file" accept="audio/*" hidden><audio id="audio" preload="metadata" hidden></audio>

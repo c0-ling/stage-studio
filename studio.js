@@ -2,6 +2,7 @@
 
 const el = id => document.getElementById(id);
 const canvas = el("stage");
+const stageView = el("stage-view");
 const ctx = canvas.getContext("2d");
 const palette = ["#bcaaff", "#82e1cc", "#ffb689", "#8dc1ff", "#f7a0cb", "#efe29a"];
 const limits = {width: [3, 40], depth: [3, 40], steps: [0, 10], rise: [.05, 1]};
@@ -113,6 +114,7 @@ let routeHits = [];
 let alignment = [];
 let gridSnap;
 let playing = false;
+let presenting = false;
 let syncingAudio = false;
 let playbackRun = 0;
 let lastTick;
@@ -616,9 +618,9 @@ function camera() {
     }
   }
   c.scale = Math.max(.001, Math.min(viewWidth * .46 / Math.max(maxX, 1),
-    viewHeight * .45 / Math.max(maxY, 1)) * zoom);
-  c.cx = viewWidth / 2 - center[0] * c.scale + viewPan.x;
-  c.cy = viewHeight / 2 - center[1] * c.scale + viewPan.y;
+    viewHeight * .45 / Math.max(maxY, 1)) * (presenting ? 1 : zoom));
+  c.cx = viewWidth / 2 - center[0] * c.scale + (presenting ? 0 : viewPan.x);
+  c.cy = viewHeight / 2 - center[1] * c.scale + (presenting ? 0 : viewPan.y);
   return c;
 }
 
@@ -713,8 +715,10 @@ function draw() {
   }
   drawTruss(p, c, lighting.back);
   if (stage.preset === "ntu") drawSideLights(p, c, lighting, pose);
-  drawRoute(p);
-  drawAlignment(p);
+  if (!presenting) {
+    drawRoute(p);
+    drawAlignment(p);
+  }
   const figures = project.dancers.map(dancer => {
     const position = pose[dancer.id];
     const feet = p(position.x, heightAt(position.z, position.x), position.z);
@@ -1217,7 +1221,7 @@ function drawDancer({dancer, position, feet}, c, alerts) {
   const tilt = Math.max(.28, c.tilt);
   const headY = topView ? y : y - c.scale * tilt * (dancerHeight - .285);
   const color = dancer.color;
-  const isSelected = selected === dancer.id;
+  const isSelected = !presenting && selected === dancer.id;
   const cue = (dancer.actions ?? []).findLast(action => action.time <= time);
   const t = cue ? clamp((time - cue.time) / motionDuration, 0, 1) : 1;
   const pulse = Math.sin(Math.PI * t);
@@ -1246,15 +1250,17 @@ function drawDancer({dancer, position, feet}, c, alerts) {
       ctx.stroke();
     }
     drawChibi(x, y, c.scale, tilt, color, motion);
-    const radians = position.angle * Math.PI / 180;
-    const tip = projectPoint(position.x + Math.sin(radians) * .72,
-      ground, position.z + Math.cos(radians) * .72, c);
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(tip[0], tip[1]);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = color;
-    ctx.stroke();
+    if (!presenting) {
+      const radians = position.angle * Math.PI / 180;
+      const tip = projectPoint(position.x + Math.sin(radians) * .72,
+        ground, position.z + Math.cos(radians) * .72, c);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(tip[0], tip[1]);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
     drawHeldProp(dancer.prop?.type, position, ground, c);
   }
   ctx.lineWidth = 1;
@@ -1472,7 +1478,9 @@ function updatePanels(rebuildList = true) {
 
 function refreshTime() {
   const duration = audioDuration();
-  el("time").textContent = time.toFixed(1) + (duration ? " / " + duration.toFixed(1) : "") + " 秒";
+  const caption = time.toFixed(1) + (duration ? " / " + duration.toFixed(1) : "") + " 秒";
+  el("time").textContent = caption;
+  if (presenting) el("fullscreen-time").textContent = caption;
   const frameIndex = project.frames.findIndex(frame => frame.time === round(time));
   el("removeKey").disabled = playing || frameIndex <= 0;
   el("key").disabled = playing;
@@ -1956,7 +1964,7 @@ function stop() {
   syncingAudio = false;
   if (!audio.paused) audio.pause();
   cancelAnimationFrame(raf);
-  el("play").textContent = "▶ 播放";
+  updatePlaybackButtons();
   refreshTime();
 }
 
@@ -2075,7 +2083,7 @@ function saveDrawnPath(dancer, [start, end], stroke) {
 }
 
 canvas.onpointerdown = event => {
-  if (drag || event.button > 2) return;
+  if (presenting || drag || event.button > 2) return;
   if (event.button === 1 || event.button === 2) {
     drag = {pointer: event.pointerId, x: event.clientX, y: event.clientY, pan: {...viewPan}};
     canvas.setPointerCapture(event.pointerId);
@@ -2189,6 +2197,7 @@ canvas.onpointercancel = () => {
 };
 canvas.addEventListener("wheel", event => {
   event.preventDefault();
+  if (presenting) return;
   const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewHeight : 1);
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left, y = event.clientY - rect.top;
@@ -2386,7 +2395,13 @@ el("add").onclick = () => {
   selected = id;
   commit();
 };
-el("play").onclick = async () => {
+function updatePlaybackButtons() {
+  const caption = playing ? "❚❚ 暫停" : "▶ 播放";
+  el("play").textContent = caption;
+  el("fullscreen-play").textContent = caption;
+}
+
+async function togglePlayback() {
   if (playing) {
     stop();
     updatePanels();
@@ -2399,7 +2414,7 @@ el("play").onclick = async () => {
   playing = true;
   const run = ++playbackRun;
   lastTick = undefined;
-  el("play").textContent = "❚❚ 暫停";
+  updatePlaybackButtons();
   el("status").textContent = "";
   refreshTime();
   raf = requestAnimationFrame(tick);
@@ -2421,7 +2436,40 @@ el("play").onclick = async () => {
       el("status").textContent = "這個音檔目前無法播放，舞台會繼續無聲預覽。";
     }
   }
+}
+
+el("play").onclick = togglePlayback;
+el("fullscreen-play").onclick = togglePlayback;
+
+function setPresentation(active) {
+  presenting = active;
+  stageView.classList.toggle("presenting", active);
+  el("fullscreen-controls").hidden = !active;
+  for (const panel of document.querySelectorAll("header, main > aside, footer")) panel.inert = active;
+  if (!active && playing) {
+    stop();
+    updatePanels();
+  } else {
+    refreshTime();
+  }
+  resize();
+  el(active ? "fullscreen-play" : "fullscreen-start").focus({preventScroll: true});
+}
+
+el("fullscreen-start").onclick = () => {
+  setPresentation(true);
+  if (!playing) togglePlayback();
+  stageView.requestFullscreen?.().catch(() => {});
 };
+
+el("fullscreen-exit").onclick = () => {
+  if (document.fullscreenElement === stageView) document.exitFullscreen();
+  else setPresentation(false);
+};
+
+document.addEventListener("fullscreenchange", () => {
+  if (presenting && document.fullscreenElement !== stageView) setPresentation(false);
+});
 el("key").onclick = () => { currentFrame(); commit(); };
 el("copy-frame").onclick = () => {
   copiedFormation = structuredClone(posesAt(time));
@@ -2521,6 +2569,10 @@ function pasteTrackItem() {
 }
 
 document.addEventListener("keydown", event => {
+  if (presenting) {
+    if (event.key === "Escape" && !document.fullscreenElement) setPresentation(false);
+    return;
+  }
   if (event.target.closest?.("input, textarea, select, [contenteditable]") || el("dancer-editor").open) return;
   const key = event.key.toLowerCase();
   const command = event.ctrlKey || event.metaKey;
